@@ -37,25 +37,22 @@ FRAMEWORK = TOOLS_DIR.parent
 sys.path.insert(0, str(TOOLS_DIR))
 
 from family_repo import check_family_repo, open_tasks, waiting_inquiries  # noqa: E402
-from proavuslib import edtf, ids  # noqa: E402
+from proavuslib import ids  # noqa: E402
 from proavuslib.dates import human_date, short_year  # noqa: E402,F401
 from proavuslib.frontmatter import load_yaml  # noqa: E402
-from proavuslib.quay import quay_for_citation  # noqa: E402
-from proavuslib.validator import BIRTH_FACTS, DEATH_FACTS, LIVING_ALLOWED_FACTS, Entity, RepoValidator  # noqa: E402
-
-CONFIDENCE = ["proved", "probable", "possible", "not-proved", "disproved"]
+from proavuslib.model import CONFIDENCE  # noqa: E402
 # Parent–child subtypes that continue the line of ancestors; the others
 # (step, adoptive, foster, guardian) are shown but not followed further.
-OWN_SUBTYPES = (None, "biological", "legitimated", "presumed")
+from proavuslib.model import OWN_PARENT_SUBTYPES as OWN_SUBTYPES  # noqa: E402
+from proavuslib.model import confidence_rank as _rank  # noqa: E402
+from proavuslib.quay import quay_for_citation  # noqa: E402
+from proavuslib.validator import BIRTH_FACTS, DEATH_FACTS, Entity, RepoValidator  # noqa: E402
 OPEN_CONFLICT = ("open", "unresolved")
 OPEN_QUESTION = ("open", "in-progress")
 # Card colour = how well the person is documented: best QUAY of their
 # visible facts and record identifications (ADR 0022). 0 = no evidence.
 DOC_LEVELS = (3, 2, 1, 0)
 
-# Ranking of facts of the same type: information, then evidence, then confidence.
-INFORMATION_RANK = {"primary": 0, "secondary": 1, "undetermined": 2}
-EVIDENCE_RANK = {"direct": 0, "indirect": 1, "negative": 2}
 # Language of the map when map.lang is missing: from the first known region.
 REGION_LANG = {"cz": "cs"}
 CLIP_OCCUPATION, CLIP_PLACE = 32, 30   # characters on a card; full text in the tooltip and detail
@@ -186,19 +183,13 @@ class MapBuilder:
         root = root or settings.get("root")
         if not root:
             raise SystemExit("build_views: no starting person – set map.root in repo.yaml or use --root P-…")
-        self.root = self.canon(root)
+        self.root = self.v.canon(root)
         if self.root not in {e.id for e in self.v.of_type("person")}:
             raise SystemExit(f"build_views: starting person {root} not found in people/")
         self.vocab = _load_vocab()
         self._index()
 
     # ------------------------------------------------------------- lookups
-    def canon(self, id_):
-        return self.v.aliases.get(id_, id_) if isinstance(id_, str) else id_
-
-    def get(self, id_) -> Entity | None:
-        return self.v.entities.get(self.canon(id_)) if isinstance(id_, str) else None
-
     def label(self, vocab: str, value) -> str:
         if value is None:
             return ""
@@ -206,116 +197,27 @@ class MapBuilder:
         return (entry.get(self.lang) or entry.get("en") or str(value)) if entry else str(value)
 
     def _index(self) -> None:
-        self.people = {e.id: e for e in self.v.of_type("person")}
-        self.parent_rels: dict[str, list[Entity]] = {}
-        self.child_rels: dict[str, list[Entity]] = {}
-        self.partner_rels: dict[str, list[Entity]] = {}
-        for rel in sorted(self.v.of_type("relationship"), key=lambda r: r.id):
-            parties = [p for p in rel.data.get("parties") or [] if isinstance(p, dict)]
-            if rel.data.get("rel_type") == "parent-child":
-                for p in parties:
-                    if p.get("role") == "child":
-                        self.parent_rels.setdefault(self.canon(p.get("person")), []).append(rel)
-                    elif p.get("role") == "parent" and p.get("person") != "unknown":
-                        self.child_rels.setdefault(self.canon(p.get("person")), []).append(rel)
-            else:
-                for p in parties:
-                    self.partner_rels.setdefault(self.canon(p.get("person")), []).append(rel)
-        self.facts: dict[str, list[Entity]] = {}
-        self.identities: dict[str, list[Entity]] = {}
-        for a in sorted(self.v.of_type("assertion"), key=lambda a: a.id):
-            if a.data.get("kind") == "fact":
-                self.facts.setdefault(self.canon(a.data.get("subject")), []).append(a)
-            elif a.data.get("kind") == "identity":
-                self.identities.setdefault(self.canon(a.data.get("person")), []).append(a)
-        self.living = {pid for pid, p in self.people.items() if self.v.is_living(p)}
-        self.minors = {pid for pid, p in self.people.items() if self.v.is_minor(p)}
-
-    @staticmethod
-    def party(rel: Entity, role: str) -> list:
-        return [p.get("person") for p in rel.data.get("parties") or [] if isinstance(p, dict) and p.get("role") == role]
-
-    def touches_living(self, ref) -> bool:
-        """Is the entity (person, assertion, relationship) about a living person?"""
-        ref = self.canon(ref)
-        if ref in self.living:
-            return True
-        e = self.get(ref)
-        if e is None:
-            return False
-        if e.type == "assertion":
-            return self.touches_living(e.data.get("subject")) or self.canon(e.data.get("person")) in self.living
-        if e.type == "relationship":
-            return any(self.canon(p.get("person")) in self.living for p in e.data.get("parties") or [] if isinstance(p, dict))
-        return False
-
-    def visible_facts(self, pid: str) -> list[Entity]:
-        facts = self.facts.get(pid, [])
-        if pid in self.living:
-            facts = [a for a in facts if a.data.get("fact_type") in LIVING_ALLOWED_FACTS]
-        return sorted(facts, key=lambda a: (_start(a.data.get("date")), a.data.get("fact_type", ""), a.id))
-
-    @staticmethod
-    def strength(a: Entity) -> tuple[int, int, int]:
-        """(information, evidence, confidence) of the best citation – lower is stronger."""
-        best = min(((INFORMATION_RANK.get(c.get("information"), 3), EVIDENCE_RANK.get(c.get("evidence"), 3))
-                    for c in a.data.get("citations") or [] if isinstance(c, dict)), default=(3, 3))
-        return best + (_rank(a.data.get("confidence")),)
-
-    def best_fact(self, pid: str, types) -> Entity | None:
-        found = [a for a in self.visible_facts(pid) if a.data.get("fact_type") in types and a.data.get("confidence") != "disproved"]
-        found.sort(key=lambda a: (types.index(a.data["fact_type"]), *self.strength(a), a.id))
-        if not found:
-            return None
-        # Versions that agree with the strongest one (1902 and 1902-05-20): the most precise date is shown.
-        agree = [a for a in found if a.data["fact_type"] == found[0].data["fact_type"] and self.v.facts_agree(found[0], a)]
-        return min(agree, key=lambda a: _width(a.data.get("date")))
-
-    def alternatives(self, pid: str, fact: Entity) -> list[Entity]:
-        """Other (not disproved) facts of the same type as the chosen one."""
-        return [a for a in self.visible_facts(pid) if a is not fact and a.data.get("fact_type") == fact.data.get("fact_type")
-                and a.data.get("confidence") != "disproved"]
-
-    def differs(self, a: Entity, b: Entity) -> bool:
-        """Another version: a date that cannot be true with the other one, or another place or value
-        where both give one (ADR 0066) – 1902 and 1902-05-20 agree."""
-        return not self.v.facts_agree(a, b)
-
-    def with_place(self, pid: str, fact: Entity) -> Entity:
-        """The fact itself, or – when it names no place – an agreeing version that does."""
-        if fact.data.get("place") or fact.data.get("place_as_written"):
-            return fact
-        return next((a for a in self.alternatives(pid, fact) if (a.data.get("place") or a.data.get("place_as_written"))
-                     and self.v.facts_agree(fact, a)), fact)
-
-    def variance(self, pid: str, fact: Entity) -> str | None:
-        """'equal' – an equally strong version says something else; 'conflict' – a weaker one does."""
-        if pid in self.minors:
-            return None
-        differing = [a for a in self.alternatives(pid, fact) if self.differs(a, fact)]
-        if not differing:
-            return None
-        return "equal" if any(self.strength(a) == self.strength(fact) for a in differing) else "conflict"
-
-    def best_citation(self, a: Entity) -> dict | None:
-        """The citation that gives the assertion its strength (see strength)."""
-        cites = [c for c in a.data.get("citations") or [] if isinstance(c, dict)]
-        return min(cites, key=lambda c: (INFORMATION_RANK.get(c.get("information"), 3), EVIDENCE_RANK.get(c.get("evidence"), 3)), default=None)
+        """The family as the model reads it (proavuslib.model, ADR 0069)."""
+        v = self.v
+        self.people = v.people
+        self.parent_rels, self.child_rels, self.partner_rels = v.parent_rels, v.child_rels, v.partner_rels
+        self.facts, self.identities = v.person_facts, v.identities
+        self.living, self.minors = v.living, v.minors
 
     def origin(self, pid: str, a: Entity) -> str:
         """Where an other version comes from, in words (plain text): record or source,
         locator and the evaluation of its strongest citation. The source title (it names the parish)
         only where the person's sources are shown."""
         parts = []
-        c = self.best_citation(a)
+        c = self.v.best_citation(a)
         if c is not None:
             show_source = pid not in self.living or self.living_places
             src = None
             if c.get("record"):
                 parts.append(str(c["record"]))
-                rec = self.get(c["record"])
+                rec = self.v.get(c["record"])
                 if rec is not None:
-                    src = self.get(rec.data.get("source"))
+                    src = self.v.get(rec.data.get("source"))
                     loc = rec.data.get("locator") or {}
                     where = ", ".join(f"{self.term(k)} {loc[k]}" for k in ("volume", "page", "folio", "entry", "image") if loc.get(k) is not None)
                     if src is not None and show_source:
@@ -325,7 +227,7 @@ class MapBuilder:
             elif c.get("source") or c.get("oral") or c.get("coverage"):
                 ref = c.get("source") or c.get("oral") or c.get("coverage")
                 parts.append(str(ref))
-                src = self.get(c.get("source")) if c.get("source") else None
+                src = self.v.get(c.get("source")) if c.get("source") else None
                 if src is not None and show_source:
                     parts.append(str(src.data.get("title", "")))
                 if c.get("detail"):
@@ -337,11 +239,11 @@ class MapBuilder:
 
     def other_versions(self, pid: str, fact: Entity) -> list[tuple[Entity, str, str]]:
         """Other versions: (assertion, summary with confidence, where it comes from)."""
-        out, others = [], self.alternatives(pid, fact)
+        out, others = [], self.v.alternatives(pid, fact)
         for a in others:
             conf = self.L.get(a.data.get("confidence"), a.data.get("confidence", ""))
             # with several other versions, say which of them is the equally strong one
-            same = len(others) > 1 and self.differs(a, fact) and self.strength(a) == self.strength(fact)
+            same = len(others) > 1 and self.v.differs(a, fact) and self.v.strength(a) == self.v.strength(fact)
             tag = f" – {self.L['alt_same']}" if same else ""
             out.append((a, f"{self.fact_summary(pid, a)} ({conf}){tag}", self.origin(pid, a)))
         return out
@@ -353,16 +255,11 @@ class MapBuilder:
         return ", ".join(x for x in parts if x)
 
     def show_date(self, pid: str, fact: Entity) -> str | None:
-        if pid in self.minors and fact.data.get("fact_type") in BIRTH_FACTS:
-            return None
-        if self.hidden(pid):
-            return None
-        date = fact.data.get("date")
-        return None if date is None else str(date)
+        return None if self.hidden(pid) else self.v.date_shown(pid, fact)
 
     def hidden(self, pid) -> bool:
         """Living person in a version for sharing outside the family."""
-        return self.hide_living and self.canon(pid) in self.living
+        return self.hide_living and self.v.canon(pid) in self.living
 
     def place_shown(self, pid: str, a: Entity) -> str:
         if pid in self.living and (self.hide_living or not self.living_places):
@@ -372,7 +269,7 @@ class MapBuilder:
     def names(self, pid) -> list[dict]:
         if self.hidden(pid):
             return [{"value": self.L["living_person"]}]
-        p = self.people.get(self.canon(pid))
+        p = self.people.get(self.v.canon(pid))
         names = [n for n in (p.data.get("names") if p else None) or [] if isinstance(n, dict) and n.get("value")]
         return sorted(names, key=lambda n: not n.get("preferred"))
 
@@ -381,7 +278,7 @@ class MapBuilder:
         return str(names[0]["value"]) if names else str(pid)
 
     def place_label(self, place_id, as_written="") -> str:
-        place = self.get(place_id)
+        place = self.v.get(place_id)
         if place is not None:
             names = [n for n in place.data.get("names") or [] if isinstance(n, dict)]
             same = [n for n in names if n.get("lang") == self.lang]
@@ -394,12 +291,12 @@ class MapBuilder:
     def place_html(self, a: Entity, pid: str | None = None) -> str:
         if pid is not None and not self.place_shown(pid, a):
             return ""
-        place = self.get(a.data.get("place"))
+        place = self.v.get(a.data.get("place"))
         text = esc(self.place_text(a))
         return f'<a href="{esc(self.file_href(place))}">{text}</a>' if place is not None else text
 
     def occupations(self, pid: str) -> list[str]:
-        return [str(a.data["value"]) for a in self.visible_facts(pid)
+        return [str(a.data["value"]) for a in self.v.visible_facts(pid)
                 if a.data.get("fact_type") == "occupation" and a.data.get("value") is not None and a.data.get("confidence") != "disproved"]
 
     def doc_level(self, pid: str) -> int:
@@ -407,7 +304,7 @@ class MapBuilder:
         if self.hidden(pid):
             return 0
         best = 0
-        assertions = self.visible_facts(pid) + ([] if pid in self.living else self.identities.get(pid, []))
+        assertions = self.v.visible_facts(pid) + ([] if pid in self.living else self.identities.get(pid, []))
         for a in assertions:
             if a.data.get("confidence") == "disproved":
                 continue
@@ -419,15 +316,15 @@ class MapBuilder:
     def citation_form(self, c: dict) -> str | None:
         src = None
         if c.get("record"):
-            rec = self.get(c["record"])
-            src = self.get(rec.data.get("source")) if rec is not None else None
+            rec = self.v.get(c["record"])
+            src = self.v.get(rec.data.get("source")) if rec is not None else None
         elif c.get("source"):
-            src = self.get(c["source"])
+            src = self.v.get(c["source"])
         return src.data.get("form") if src is not None else None
 
     def warn(self, pid: str) -> bool:
         related = self.related_ids(pid)
-        return any(related & {self.canon(r) for r in x.data.get("about") or []} for x in self.open_conflicts())
+        return any(related & {self.v.canon(r) for r in x.data.get("about") or []} for x in self.open_conflicts())
 
     def related_ids(self, pid: str) -> set[str]:
         return {pid} | {a.id for a in self.facts.get(pid, [])} | {
@@ -454,9 +351,9 @@ class MapBuilder:
         if e.type == "assertion":
             if d.get("kind") == "identity":
                 return f"{self.L['identity_of']}: {self.name(d.get('person'))}"
-            subject = self.get(d.get("subject"))
+            subject = self.v.get(d.get("subject"))
             about = self.entity_label(subject) if subject is not None else str(d.get("subject", ""))
-            when = human_date(d.get("date"), self.lang) if d.get("date") is not None and not self.touches_living(e.id) else ""
+            when = human_date(d.get("date"), self.lang) if d.get("date") is not None and not self.v.touches_living(e.id) else ""
             return " ".join(x for x in (self.label("fact_types", d.get("fact_type")), when) if x) + f" – {about}"
         if e.type == "relationship":
             names = " – ".join(self.L["unknown_parent"] if p.get("person") == "unknown" else self.name(p.get("person"))
@@ -479,10 +376,10 @@ class MapBuilder:
 
     def ref(self, id_) -> str:
         """Button opening a person's detail, or the name of any other entity linked to its file."""
-        id_ = self.canon(id_)
+        id_ = self.v.canon(id_)
         if id_ in self.people:
             return f'<button type="button" class="lnk" data-id="{esc(id_)}">{esc(self.name(id_))}</button>'
-        e = self.get(id_)
+        e = self.v.get(id_)
         if e is None:
             return f"<code>{esc(id_)}</code>"
         return f'<a href="{esc(self.file_href(e))}" title="{esc(id_)}">{esc(self.entity_label(e))}</a>'
@@ -512,12 +409,12 @@ class MapBuilder:
             rels = [r for r in self.parent_rels.get(node.person, []) if r.data.get("confidence") != "disproved"]
             rels.sort(key=self._parent_order)
             for rel in rels:
-                for parent in self.party(rel, "parent"):
+                for parent in self.v.party(rel, "parent"):
                     nonown = rel.data.get("subtype") not in OWN_SUBTYPES
                     if parent == "unknown":
                         node.parents.append(Node(None, rel, node.depth + 1, nonown=nonown))
                         continue
-                    parent = self.canon(parent)
+                    parent = self.v.canon(parent)
                     if parent not in self.people:
                         continue
                     child = Node(parent, rel, node.depth + 1, repeat=parent in shown, nonown=nonown)
@@ -541,8 +438,8 @@ class MapBuilder:
         return root
 
     def _parent_order(self, rel: Entity):
-        parents = self.party(rel, "parent")
-        person = self.people.get(self.canon(parents[0])) if parents else None
+        parents = self.v.party(rel, "parent")
+        person = self.people.get(self.v.canon(parents[0])) if parents else None
         sex = person.data.get("sex") if person else None
         return (rel.data.get("subtype") not in OWN_SUBTYPES, {"male": 0, "female": 1}.get(sex, 2), rel.id)
 
@@ -554,14 +451,14 @@ class MapBuilder:
         if not a or not b:
             return None
         for rel in self.partner_rels.get(a, []):
-            partners = {self.canon(p) for p in self.party(rel, "partner")}
+            partners = {self.v.canon(p) for p in self.v.party(rel, "partner")}
             if b in partners and rel.data.get("confidence") != "disproved":
                 return rel
         return None
 
     def marriage_text(self, rel: Entity) -> tuple[str, str]:
         """(short text for the line, long text) – no dates when a party is living."""
-        if self.touches_living(rel.id):
+        if self.v.touches_living(rel.id):
             return "", ""
         fact = next((a for a in self.facts.get(rel.id, []) if a.data.get("fact_type") == "marriage" and a.data.get("confidence") != "disproved"), None)
         date = (fact.data.get("date") if fact else None) or rel.data.get("start")
@@ -646,7 +543,7 @@ class MapBuilder:
     def dates(self, pid: str) -> str:
         out = []
         for types, mark in ((BIRTH_FACTS, "birth"), (DEATH_FACTS, "death")):
-            fact = self.best_fact(pid, types)
+            fact = self.v.best_fact(pid, types)
             if fact is None:
                 continue
             date = self.show_date(pid, fact)
@@ -654,13 +551,13 @@ class MapBuilder:
                 continue
             sign = {"birth": "*", "baptism": self.L["bapt"], "death": "†", "burial": self.L["bur"]}[fact.data["fact_type"]]
             mark = ""
-            kind = self.variance(pid, fact)
+            kind = self.v.variance(pid, fact)
             if kind:
                 others = "; ".join(" – ".join(x for x in (text, " · ".join(y for y in (a.id, where) if y)) if x)
                                    for a, text, where in self.other_versions(pid, fact))
                 mark = f' <span class="alt" title="{esc(self.L["alt_" + kind])}: {esc(others)}">≠</span>'
             out.append(f"<span>{esc(sign)} {esc(human_date(date, self.lang))}{mark}</span>")
-            place = self.place_shown(pid, self.with_place(pid, fact))
+            place = self.place_shown(pid, self.v.with_place(pid, fact))
             if place:
                 out.append(f'<span class="pl" title="{esc(place)}">{esc(clip(place, CLIP_PLACE))}</span>')
         if pid in self.living:
@@ -678,13 +575,13 @@ class MapBuilder:
         names in it; show_source=False also the source title and note (they name the parish)."""
         parts, url = [], None
         if c.get("record"):
-            rec = self.get(c["record"])
+            rec = self.v.get(c["record"])
             if show_participant or rec is None:
                 parts.append(self.ref(c["record"]))
             else:
                 parts.append(self.id_link(rec))
             if rec is not None:
-                src = self.get(rec.data.get("source"))
+                src = self.v.get(rec.data.get("source"))
                 if src is not None and show_source:
                     parts.append(esc(src.data.get("title", "")))
                 loc = rec.data.get("locator") or {}
@@ -697,7 +594,7 @@ class MapBuilder:
                         if isinstance(p, dict) and p.get("key") == c["participant"]:
                             parts.append(f'{esc(p["key"])}: „{esc(p.get("name_as_written", ""))}“ ({esc(self.label("participant_roles", p.get("role")))})')
         elif c.get("source"):
-            src = self.get(c["source"])
+            src = self.v.get(c["source"])
             if src is not None and show_source:
                 parts.append(self.ref(c["source"]))   # the link text is the source title
                 url = src.data.get("url")
@@ -741,7 +638,7 @@ class MapBuilder:
         for types, key in ((BIRTH_FACTS, "birth"), (DEATH_FACTS, "death")):
             if key == "death" and living:
                 continue
-            fact = self.best_fact(pid, types)
+            fact = self.v.best_fact(pid, types)
             if fact is None:
                 row(L[key], f'<span class="muted">{esc(L["unknown_value"])}</span>')
                 continue
@@ -750,11 +647,11 @@ class MapBuilder:
                 text = f'<span class="muted">{esc(L["minor_date"])}</span>'
             else:
                 text = esc(human_date(date, self.lang))
-            place = self.place_html(self.with_place(pid, fact), pid)
+            place = self.place_html(self.v.with_place(pid, fact), pid)
             value = ", ".join(x for x in (text, place) if x) or f'<span class="muted">{esc(L["unknown_value"])}</span>'
-            others = self.alternatives(pid, fact) if pid not in self.minors else []
+            others = self.v.alternatives(pid, fact) if pid not in self.minors else []
             if others:
-                kind = self.variance(pid, fact)
+                kind = self.v.variance(pid, fact)
                 label = L["alt_" + kind] if kind else L["alt_more"]
                 value += (f'<div class="muted">{"≠ " if kind else ""}{esc(label)}: '
                           + "; ".join(f"{esc(text)} – {self.id_link(a)}{' · ' + esc(where) if where else ''}"
@@ -783,8 +680,8 @@ class MapBuilder:
             row(L["siblings"], self.sibling_list(siblings))
         out.append("</dl>")
 
-        facts = self.visible_facts(pid)
-        chosen = {id(f) for f in (self.best_fact(pid, BIRTH_FACTS), self.best_fact(pid, DEATH_FACTS)) if f is not None}
+        facts = self.v.visible_facts(pid)
+        chosen = {id(f) for f in (self.v.best_fact(pid, BIRTH_FACTS), self.v.best_fact(pid, DEATH_FACTS)) if f is not None}
         if facts:
             out.append(f'<h3>{esc(L["facts"])}</h3><ul class="notes">')
             for a in facts:
@@ -813,8 +710,8 @@ class MapBuilder:
                 out.append(f"<li>{cite} · {self.conf(a.data.get('confidence'))} {self.id_link(a)}</li>")
             out.append("</ul>")
         related = self.related_ids(pid)
-        conflicts = [x for x in self.open_conflicts() if related & {self.canon(r) for r in x.data.get("about") or []}]
-        questions = [q for q in self.open_questions() if pid in {self.canon(s) for s in q.data.get("subjects") or []}]
+        conflicts = [x for x in self.open_conflicts() if related & {self.v.canon(r) for r in x.data.get("about") or []}]
+        questions = [q for q in self.open_questions() if pid in {self.v.canon(s) for s in q.data.get("subjects") or []}]
         if conflicts:
             out.append(f'<h3>{esc(L["conflicts"])}</h3><ul class="notes">' + "".join(f"<li>{self.conflict(x)}</li>" for x in conflicts) + "</ul>")
         if questions:
@@ -834,21 +731,9 @@ class MapBuilder:
         out.append(f'</dl><button type="button" class="close">{esc(L["close"])}</button></template>')
         return "\n".join(out)
 
-    def own_parents(self, pid: str) -> set[str]:
-        return {self.canon(p) for r in self.parent_rels.get(pid, []) if r.data.get("subtype") in OWN_SUBTYPES
-                and r.data.get("confidence") != "disproved" for p in self.party(r, "parent") if p != "unknown"}
-
     def siblings(self, pid: str) -> list[tuple[str, bool]]:
-        """Children of the person's own parents, (ID, half sibling), by birth."""
-        parents = self.own_parents(pid)
-        found = {self.canon(c) for par in parents for r in self.child_rels.get(par, []) if r.data.get("subtype") in OWN_SUBTYPES
-                 and r.data.get("confidence") != "disproved" for c in self.party(r, "child")} - {pid}
-        found &= set(self.people)
-
-        def born(sib):
-            fact = self.best_fact(sib, BIRTH_FACTS)
-            return _start(fact.data.get("date")) if fact is not None else 99999
-        return [(sib, self.own_parents(sib) != parents) for sib in sorted(found, key=lambda x: (born(x), self.name(x).casefold(), x))]
+        """Children of the person's own parents, (ID, half sibling), by birth, then by the name shown."""
+        return self.v.siblings(pid, self.name)
 
     def sibling_list(self, siblings: list[tuple[str, bool]]) -> str:
         """Siblings with their partners – the ancestor's family, not only the line (ADR 0066)."""
@@ -857,12 +742,12 @@ class MapBuilder:
             bits = [self.ref(sib)]
             if half:
                 bits.append(f'<span class="tag">{esc(self.L["half"])}</span>')
-            fact = self.best_fact(sib, BIRTH_FACTS)
+            fact = self.v.best_fact(sib, BIRTH_FACTS)
             date = self.show_date(sib, fact) if fact is not None else None
             if date:
                 bits.append(esc(human_date(date, self.lang)))
-            partners = [self.canon(o) for r in self.partner_rels.get(sib, []) if r.data.get("confidence") != "disproved"
-                        for o in self.party(r, "partner") if self.canon(o) != sib]
+            partners = [self.v.canon(o) for r in self.partner_rels.get(sib, []) if r.data.get("confidence") != "disproved"
+                        for o in self.v.party(r, "partner") if self.v.canon(o) != sib]
             if partners:
                 bits.append("⚭ " + ", ".join(self.ref(o) for o in partners))
             items.append(f"<div>{' · '.join(bits)}</div>")
@@ -871,7 +756,7 @@ class MapBuilder:
     def rel_list(self, pid: str, rels: list[Entity], other_role: str) -> str:
         items = []
         for rel in sorted(rels, key=lambda r: (r.data.get("subtype") not in OWN_SUBTYPES, _rank(r.data.get("confidence")), r.id)):
-            others = [o for o in self.party(rel, other_role) if self.canon(o) != pid]
+            others = [o for o in self.v.party(rel, other_role) if self.v.canon(o) != pid]
             who = ", ".join(esc(self.L["unknown_parent"]) if o == "unknown" else self.ref(o) for o in others) or "–"
             bits = [who]
             subtype = rel.data.get("subtype")
@@ -883,7 +768,7 @@ class MapBuilder:
                 _, long = self.marriage_text(rel)
                 if long:
                     bits.append(esc(long))
-            elif not self.touches_living(rel.id):
+            elif not self.v.touches_living(rel.id):
                 bits += [f"{self.L[k]} {esc(human_date(rel.data[f], self.lang))}" for k, f in (("from", "start"), ("to", "end")) if rel.data.get(f) is not None]
             support = rel.data.get("assertions") or []
             if support:
@@ -906,7 +791,7 @@ class MapBuilder:
     def conflict(self, x: Entity) -> str:
         head = f'<a href="{esc(self.file_href(x))}" title="{esc(x.id)}">{esc(self.L["conflict_label"])}</a> ({esc(self.term(x.data.get("status")))})'
         about = x.data.get("about") or []
-        if any(self.touches_living(r) for r in about):
+        if any(self.v.touches_living(r) for r in about):
             return f'{head} <span class="muted">{esc(self.L["hidden"])}</span>'
         out = f'{head} · {esc(self.L["about"])}: ' + ", ".join(self.ref(r) for r in about)
         versions = x.data.get("versions") or []
@@ -919,7 +804,7 @@ class MapBuilder:
     def question(self, q: Entity) -> str:
         status = f'({esc(self.term(q.data.get("status")))})'
         subjects = q.data.get("subjects") or []
-        if any(self.touches_living(s) for s in subjects):
+        if any(self.v.touches_living(s) for s in subjects):
             return f'<a href="{esc(self.file_href(q))}" title="{esc(q.id)}">{esc(self.L["questions"])}</a> {status} <span class="muted">{esc(self.L["hidden"])}</span>'
         out = f'<a href="{esc(self.file_href(q))}" title="{esc(q.id)}">{esc(q.data.get("title") or q.id)}</a> {status}'
         if subjects:
@@ -934,7 +819,7 @@ class MapBuilder:
         out = [f'<b>{esc(human_date(s.data.get("date"), self.lang))}</b> ({esc(s.data.get("by", ""))}) {esc(s.data.get("next_step", ""))} {self.id_link(s)}'
                for s in sessions]
         for sid, task, who in open_tasks(self.v.of_type("session")):
-            out.append(f'{esc(self.L["human_task"])}: {esc(task)}' + (f" ({esc(who)})" if who else "") + f" {self.id_link(self.get(sid))}")
+            out.append(f'{esc(self.L["human_task"])}: {esc(task)}' + (f" ({esc(who)})" if who else "") + f" {self.id_link(self.v.get(sid))}")
         for inq in waiting_inquiries(self.v.of_type("inquiry")):
             out.append(f'{esc(self.L["inquiry"])}: {self.ref(inq.id)} – {esc(inq.data.get("subject", ""))} '
                        f'({esc(self.term(inq.data.get("status")))} {esc(human_date(inq.data.get("sent"), self.lang))})')
@@ -989,19 +874,6 @@ def default_lang(config: dict) -> str:
         if REGION_LANG.get(region) in LABELS:
             return REGION_LANG[region]
     return "en"
-
-
-def _rank(confidence) -> int:
-    return CONFIDENCE.index(confidence) if confidence in CONFIDENCE else len(CONFIDENCE)
-
-
-def _width(date) -> int:
-    """Days a date may mean; a missing or broken date is the least precise."""
-    return edtf.width(date) if edtf.is_valid(date) else 10**9
-
-
-def _start(date) -> int:
-    return edtf.parse(date)[0] if edtf.is_valid(date) else 99999
 
 
 def _load_vocab() -> dict[str, dict[str, dict]]:

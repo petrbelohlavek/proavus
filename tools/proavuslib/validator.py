@@ -6,25 +6,18 @@ Each rule of method/rules.md that a machine can check is checked here
 
 from __future__ import annotations
 
-import datetime as _dt
 import re
 import unicodedata
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import access, edtf, ids, imagemap
-from .frontmatter import load_yaml, split
+from .model import (  # noqa: F401 – Entity, Report and the constants are imported from here too
+    BIRTH_FACTS, DEATH_FACTS, DEFAULT_LIVING_THRESHOLD, LIVING_ALLOWED_FACTS, MINOR_YEARS, OWN_PARENT_SUBTYPES,
+    Entity, Model, Report,
+)
 from .schemas import SchemaSet
 
-DEFAULT_LIVING_THRESHOLD = 110
-MINOR_YEARS = 18
 STRONG = ("proved", "probable")
-# Facts that may be stored about a living person (ADR 0025).
-LIVING_ALLOWED_FACTS = {"name", "sex", "birth"}
-BIRTH_FACTS = ("birth", "baptism")
-DEATH_FACTS = ("death", "burial")
-# Parent–child subtypes of the child's own parents (not step, adoptive, foster, guardian).
-OWN_PARENT_SUBTYPES = (None, "biological", "legitimated", "presumed")
 # Coverage ranges given only as a query (ADR 0035).
 QUERY_METHODS = {"database-search", "full-text-search", "index"}
 # Question states after which no task for it should stay open (ADR 0047).
@@ -42,60 +35,13 @@ ROLE_SEX = {
 }
 
 
-@dataclass
-class Entity:
-    path: Path        # relative to the repository root
-    data: dict
-    body: str
-
-    @property
-    def id(self) -> str:
-        return self.data.get("id", "")
-
-    @property
-    def type(self) -> str:
-        return self.data.get("type", "")
-
-
-@dataclass
-class Report:
-    errors: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-    notes: list[str] = field(default_factory=list)
-    files: int = 0
-
-    def error(self, where, msg):
-        self.errors.append(f"{where}: {msg}")
-
-    def warn(self, where, msg):
-        self.warnings.append(f"{where}: {msg}")
-
-    def note(self, where, msg):
-        self.notes.append(f"{where}: {msg}")
-
-    @property
-    def ok(self) -> bool:
-        return not self.errors
-
-
-class RepoValidator:
-    def __init__(self, repo_root: Path, framework_root: Path, today: _dt.date | None = None):
-        self.root = repo_root
-        self.framework_root = framework_root
-        self.today = today or _dt.date.today()
-        self.report = Report()
-        self.entities: dict[str, Entity] = {}
-        self.aliases: dict[str, str] = {}
-        self.members: set[str] = set()
-        self.threshold = DEFAULT_LIVING_THRESHOLD
-        self.config: dict = {}
+class RepoValidator(Model):
+    """The research rules, checked on the model of the repository (proavuslib.model, ADR 0069)."""
 
     # ------------------------------------------------------------------ run
     def run(self) -> Report:
-        config = self._load_config()
-        if config is None:
+        if not self.load():
             return self.report
-        self._load_entities()
         self._check_references()
         self._check_records()
         self._check_assertions()
@@ -120,17 +66,8 @@ class RepoValidator:
         self._check_map()
         return self.report
 
-    # --------------------------------------------------------------- config
-    def _load_config(self) -> dict | None:
-        path = self.root / "repo.yaml"
-        if not path.is_file():
-            self.report.error("repo.yaml", "missing – not a Proavus family repository")
-            return None
-        try:
-            config = load_yaml(path.read_text(encoding="utf-8")) or {}
-        except Exception as exc:  # broken YAML
-            self.report.error("repo.yaml", f"cannot be read: {exc}")
-            return None
+    # ----------------------------------------------------- checks on loading
+    def _check_config(self, config) -> None:
         extensions = config.get("extensions") or [] if isinstance(config, dict) else []
         self.schemas = SchemaSet(self.framework_root, extensions)
         for msg in self.schemas.extension_errors:
@@ -138,35 +75,11 @@ class RepoValidator:
         errors, _ = self.schemas.validate("repo", config if isinstance(config, dict) else {})
         for msg in errors:
             self.report.error("repo.yaml", msg)
-        if not isinstance(config, dict):
-            return None
-        self.members = {m.get("abbr") for m in config.get("members") or [] if isinstance(m, dict)}
-        self.threshold = config.get("living_threshold_years", DEFAULT_LIVING_THRESHOLD)
-        self.config = config
-        return config
 
-    # ------------------------------------------------------------- entities
-    def _load_entities(self) -> None:
-        for entity_type, (prefix, dirname) in ids.ENTITIES.items():
-            base = self.root / dirname
-            if not base.is_dir():
-                continue
-            for path in sorted(base.rglob("*.md")):
-                if path.name.lower() == "readme.md" or path.name.startswith("_"):
-                    continue
-                self._load_entity(path, entity_type)
-
-    def _load_entity(self, path: Path, expected_type: str) -> None:
-        rel = path.relative_to(self.root)
-        self.report.files += 1
-        try:
-            data, body = split(path.read_text(encoding="utf-8"))
-        except (ValueError, UnicodeDecodeError) as exc:
-            self.report.error(rel, str(exc))
-            return
+    def _check_entity(self, entity: Entity, path: Path, expected_type: str) -> None:
+        rel, data = entity.path, entity.data
         if not str(rel).isascii():
             self.report.error(rel, "file and directory names must be ASCII")
-        entity = Entity(rel, data, body)
         if entity.type != expected_type:
             self.report.error(rel, f"type {entity.type!r} does not belong in {rel.parts[0]}/ (expected {expected_type!r})")
         errors, warnings = self.schemas.validate(expected_type, data)
@@ -186,29 +99,6 @@ class RepoValidator:
             stem = path.stem
             if stem != id_ and not stem.startswith(id_ + "--"):
                 self.report.error(rel, f"file name must be {id_}.md or {id_}--<slug>.md")
-            if id_ in self.entities or id_ in self.aliases:
-                self.report.error(rel, f"duplicate ID {id_} (also in {self._where(id_)})")
-                return
-            self.entities[id_] = entity
-        for gap in data.get("schema_gap") or []:
-            self.report.note(rel, f"schema-gap: {gap}")
-        for alias in data.get("aliases") or []:
-            if isinstance(alias, dict) and isinstance(alias.get("id"), str):
-                if alias["id"] in self.entities:
-                    self.report.error(rel, f"alias {alias['id']} still exists as its own file")
-                self.aliases[alias["id"]] = id_
-
-    def _where(self, id_: str) -> str:
-        if id_ in self.entities:
-            return str(self.entities[id_].path)
-        return f"alias of {self.aliases[id_]}"
-
-    def _resolve(self, id_: str) -> Entity | None:
-        id_ = self.aliases.get(id_, id_)
-        return self.entities.get(id_)
-
-    def of_type(self, entity_type: str):
-        return [e for e in self.entities.values() if e.type == entity_type]
 
     # ----------------------------------------------------------- references
     def _check_references(self) -> None:
@@ -271,34 +161,6 @@ class RepoValidator:
             return False
         return any(isinstance(p, dict) and p.get("key") == key for p in rec.data.get("participants") or [])
 
-    def _cited_records(self, assertion: Entity) -> list[Entity]:
-        """Records cited by an assertion (or directly by a relationship, ADR 0038)."""
-        out = []
-        for c in assertion.data.get("citations") or []:
-            if isinstance(c, dict) and c.get("record"):
-                rec = self._resolve(c["record"])
-                if rec is not None:
-                    out.append(rec)
-        part = assertion.data.get("participant")
-        if isinstance(part, dict) and part.get("record"):
-            rec = self._resolve(part["record"])
-            if rec is not None and rec not in out:
-                out.append(rec)
-        return out
-
-    @staticmethod
-    def _reading(rec: Entity) -> str:
-        """Reading state; 'confirmed' only if a member who read the entry confirmed it (ADR 0033)."""
-        reading = rec.data.get("reading")
-        if not isinstance(reading, dict):
-            return ""
-        status = reading.get("status", "")
-        if status == "confirmed":
-            by = reading.get("confirmed", {}).get("by") if isinstance(reading.get("confirmed"), dict) else None
-            if by not in (reading.get("read_by") or []):
-                return "confirmed by someone who did not read it"
-        return status
-
     # ----------------------------------------------------------- assertions
     def _check_assertions(self) -> None:
         for a in self.of_type("assertion") + self.of_type("relationship"):
@@ -345,9 +207,9 @@ class RepoValidator:
             what = "identity link" if identity else "proved assertion"
             if "confirmed" not in a.data:
                 self.report.error(a.path, f"{what} needs 'confirmed' (by, on) – the identity gate is passed by a human in the session")
-            for rec in self._cited_records(a):
-                if self._reading(rec) != "confirmed":
-                    self.report.error(a.path, f"{what} relies on {rec.id}, whose reading is {self._reading(rec) or 'missing'} – needs a second reading confirmed by a member who read it")
+            for rec in self.cited_records(a):
+                if self.reading_state(rec) != "confirmed":
+                    self.report.error(a.path, f"{what} relies on {rec.id}, whose reading is {self.reading_state(rec) or 'missing'} – needs a second reading confirmed by a member who read it")
         for rel in self.of_type("relationship"):
             if rel.data.get("confidence") != "proved":
                 continue
@@ -356,8 +218,8 @@ class RepoValidator:
             support = rel.data.get("assertions") or []
             if not support and not rel.data.get("citations"):
                 self.report.error(rel.path, "proved relationship needs supporting assertions or citations")
-            for rec in self._cited_records(rel):
-                if self._reading(rec) != "confirmed":
+            for rec in self.cited_records(rel):
+                if self.reading_state(rec) != "confirmed":
                     self.report.error(rel.path, f"proved relationship cites {rec.id}, which is not confirmed by a second reading")
             for a_id in support:
                 a = self._resolve(a_id)
@@ -365,8 +227,8 @@ class RepoValidator:
                     continue
                 if a.data.get("confidence") not in STRONG:
                     self.report.error(rel.path, f"proved relationship rests on {a_id} with confidence {a.data.get('confidence')!r}")
-                for rec in self._cited_records(a):
-                    if self._reading(rec) != "confirmed":
+                for rec in self.cited_records(a):
+                    if self.reading_state(rec) != "confirmed":
                         self.report.error(rel.path, f"proved relationship rests on {rec.id}, which is not confirmed by a second reading")
         for person in self.of_type("person"):
             for alias in person.data.get("aliases") or []:
@@ -378,55 +240,11 @@ class RepoValidator:
                         continue
                     if a.data.get("kind") != "identity" or a.data.get("confidence") not in STRONG:
                         self.report.error(person.path, f"merge of {alias.get('id')}: basis {a_id} must be a probable or proved identity assertion")
-                    for rec in self._cited_records(a):
-                        if self._reading(rec) != "confirmed":
+                    for rec in self.cited_records(a):
+                        if self.reading_state(rec) != "confirmed":
                             self.report.error(person.path, f"merge of {alias.get('id')} relies on {rec.id}, which is not confirmed by a second reading")
 
     # ------------------------------------------------------- living persons
-    def _facts(self, person_id: str, fact_types) -> list[Entity]:
-        out = []
-        for a in self.of_type("assertion"):
-            if a.data.get("kind") != "fact" or a.data.get("fact_type") not in fact_types:
-                continue
-            subject = a.data.get("subject")
-            if isinstance(subject, str) and self.aliases.get(subject, subject) == person_id:
-                if a.data.get("confidence") != "disproved":
-                    out.append(a)
-        return out
-
-    def _span(self, person_id: str, fact_types) -> tuple[int, int] | None:
-        spans = []
-        for a in self._facts(person_id, fact_types):
-            if edtf.is_valid(a.data.get("date")):
-                spans.append(edtf.parse(a.data["date"]))
-        if not spans:
-            return None
-        return min(s[0] for s in spans), min(s[1] for s in spans)
-
-    def _all_facts(self, person_id: str) -> list[Entity]:
-        out = []
-        for a in self.of_type("assertion"):
-            subject = a.data.get("subject")
-            if a.data.get("kind") == "fact" and isinstance(subject, str) and self.aliases.get(subject, subject) == person_id:
-                out.append(a)
-        return out
-
-    def is_living(self, person: Entity) -> bool:
-        status = person.data.get("vital_status")
-        if status == "living":
-            return True
-        if status == "deceased" or self._facts(person.id, DEATH_FACTS):
-            return False
-        birth = self._span(person.id, BIRTH_FACTS)
-        return birth is not None and birth[1] > self.today.year - self.threshold
-
-    def is_minor(self, person: Entity) -> bool:
-        """Living and born less than 18 years ago (by the latest reading of the date)."""
-        if not self.is_living(person):
-            return False
-        birth = self._span(person.id, BIRTH_FACTS)
-        return birth is not None and birth[1] > self.today.year - MINOR_YEARS
-
     def _check_living(self) -> None:
         for person in self.of_type("person"):
             unknown = person.data.get("vital_status") == "unknown"
@@ -531,35 +349,6 @@ class RepoValidator:
                     seen.add(pair)
                     self.report.warn(a.path, f"may be the same person as {b.id} (same name, birth {sa[0]}–{sa[1]} and {sb[0]}–{sb[1]}) – "
                                              "merge them with aliases after the identity gate, or add distinct_from if they are namesakes")
-
-    def place_key(self, a: Entity) -> tuple[str, str]:
-        """(place ID, place as written) of an assertion, for comparing places."""
-        return (self.aliases.get(a.data.get("place"), a.data.get("place")) or "",
-                str(a.data.get("place_as_written") or "").strip().casefold())
-
-    def facts_agree(self, a: Entity, b: Entity) -> bool:
-        """Can two facts of one type both be true: compatible dates (1902 and 1902-05-20, ADR 0066), and the
-        same place and value where both give one – a missing place or value does not disagree."""
-        da, db = a.data.get("date"), b.data.get("date")
-        if da is not None and db is not None:
-            if not (edtf.is_valid(da) and edtf.is_valid(db) and edtf.compatible(da, db)):
-                return False
-        va, vb = str(a.data.get("value") or "").casefold(), str(b.data.get("value") or "").casefold()
-        return (not va or not vb or va == vb) and self.same_place(self.place_key(a), self.place_key(b))
-
-    def same_place(self, x: tuple[str, str], y: tuple[str, str]) -> bool:
-        """Same place, or one of them names none. Two place IDs must be equal; a place ID and a name as
-        written agree when the name is one of the place's names or the other's name as written."""
-        if not any(x) or not any(y):
-            return True
-        if x[0] and y[0]:
-            return x[0] == y[0]
-        if not x[0] and not y[0]:
-            return x[1] == y[1]
-        (pid, written), text = (x, y[1]) if x[0] else (y, x[1])
-        place = self._resolve(pid)
-        names = {str(n.get("value", "")).strip().casefold() for n in (place.data.get("names") or []) if isinstance(n, dict)} if place else set()
-        return text in names | {written}
 
     def duplicate_fact_groups(self) -> list[list[Entity]]:
         """Fact assertions with the same subject, type, date, value and place (ADR 0040, 0063)."""

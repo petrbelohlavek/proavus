@@ -8,6 +8,18 @@ Every version has a git tag `vX.Y.Z` and a GitHub release, older ones
 added on 2026-10-21. `v0.1.0` and `v0.2.1` mark versions that were not
 released on `stable` (their changes are in 0.2.0 and 0.3.0).
 
+## 0.9.0 – unreleased
+
+The query layer (ADR 0069): agents ask named questions instead of reading
+dozens of files.
+
+- Tools: one model of a family repository, `tools/proavuslib/model.py` –
+  loading, aliases (merged IDs), facts, living persons and minors, the
+  version of a fact shown on the card, parents, children, partners and
+  siblings. The validator, the map and START-HERE read the data through
+  it. Their output is unchanged (checked file by file on the fictional
+  family, the example import and the eval references).
+
 ## 0.8.0 – 2026-10-25
 
 From a day of research in the registers of Acta Publica (MZA) with 0.6.2 –
