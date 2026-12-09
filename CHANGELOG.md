@@ -19,6 +19,16 @@ dozens of files.
   siblings. The validator, the map and START-HERE read the data through
   it. Their output is unchanged (checked file by file on the fictional
   family, the example import and the eval references).
+- `query.py`: named questions about the data – `person` (the map card with
+  every version of a fact, its place and where the place comes from, its
+  sources and reading state, the family, conflicts, questions),
+  `ancestors` (confidence of each link, links resting on a record read
+  once, the weakest link of the line), `links` (headers and text, merged
+  IDs too), `search` (full text), `searched` (what was searched, how, with
+  what result), `todo`, read-only `sql`; Markdown or `--json`, every row
+  with its ID and file, lines on completeness at the end; `--selfcheck`.
+  Its index `views/proavus.db` is a local cache rebuilt by itself when a
+  file changes, never in git (ADR 0069).
 
 ## 0.8.0 – 2026-10-25
 

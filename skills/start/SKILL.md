@@ -106,6 +106,13 @@ Follow the method:
   (name as written, `to: {source, volume, page, entry}`) – never a record or
   an assertion; after the book search set its `followed: <C-ID of the book
   search>`. START-HERE lists the pointers not followed yet.
+- Questions about the data before reading many files: `uv run
+  .proavus/tools/query.py person <P-ID>` (the card of the map with every
+  version of a fact and its sources, the family, conflicts, questions),
+  `ancestors <P-ID>`, `links <ID>`, `search <text>`, `searched --name <name>
+  [--place P] [--years 1850-1870]` (what was searched already), `todo`;
+  `--json` for JSON, `sql "SELECT …"` read only when nothing else fits
+  (ADR 0069). The index `views/proavus.db` rebuilds itself when a file changes.
 - Page → image: `uv run .proavus/tools/locate.py <SO-ID> --page N [--volume V]`
   from the anchors in the source's `image_map`. No map yet, an estimate or
   a break → read the page number on the image and add an anchor

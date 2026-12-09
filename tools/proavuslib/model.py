@@ -84,6 +84,39 @@ def date_start(date) -> int:
     return edtf.parse(date)[0] if edtf.is_valid(date) else 99999
 
 
+def session_key(s):
+    return (str(s.data.get("date", "")), s.id)
+
+
+def task_items(sessions) -> list[tuple[str, int, dict, bool]]:
+    """Every human task (ADR 0037, 0039): (session ID, position, task as {task, status, …}, open).
+
+    Tasks with a state are open when their status is open. Plain-text tasks cannot
+    be closed, so only those of the latest session count as open.
+    """
+    sessions = sorted(sessions, key=session_key)
+    latest = sessions[-1].id if sessions else None
+    out = []
+    for s in sessions:
+        for n, task in enumerate(s.data.get("human_tasks") or []):
+            if isinstance(task, str):
+                is_open = s.id == latest
+                out.append((s.id, n, {"task": task, "status": "open"} if is_open else {"task": task}, is_open))
+            elif isinstance(task, dict):
+                out.append((s.id, n, task, task.get("status") == "open"))
+    return out
+
+
+def open_task_items(sessions) -> list[tuple[str, dict]]:
+    """Open human tasks: (session ID, task as {task, status, …})."""
+    return [(sid, task) for sid, _, task, is_open in task_items(sessions) if is_open]
+
+
+def waiting_inquiries(inquiries) -> list:
+    """Inquiries not closed yet (ADR 0036), oldest first."""
+    return sorted((i for i in inquiries if i.data.get("status") != "closed"), key=lambda i: (str(i.data.get("sent", "")), i.id))
+
+
 class Model:
     """A family repository as read by the framework. Call load() first."""
 

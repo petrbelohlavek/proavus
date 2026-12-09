@@ -63,6 +63,7 @@ import migrate  # noqa: E402
 from proavuslib import ids, versions  # noqa: E402
 from proavuslib.frontmatter import load_yaml  # noqa: E402
 from proavuslib.labels import Labeler  # noqa: E402
+from proavuslib.model import open_task_items, session_key as _session_key, waiting_inquiries  # noqa: E402,F401
 from proavuslib.validator import RepoValidator  # noqa: E402
 
 TEMPLATE = FRAMEWORK / "templates" / "family"
@@ -71,7 +72,7 @@ TEMPLATE = FRAMEWORK / "templates" / "family"
 EMPTY_REPO_ENTRIES = {".git", ".claude"}
 # What goes into .proavus/ (ADR 0014). guard_names.py is framework-only.
 COPY_DIRS = ["schema"]
-COPY_TOOLS = ["validate.py", "new_id.py", "family_repo.py", "build_views.py", "migrate.py", "archive_fetch.py", "bulk_import.py", "locate.py", "merge_assertions.py", "access.py"]
+COPY_TOOLS = ["validate.py", "new_id.py", "family_repo.py", "build_views.py", "migrate.py", "archive_fetch.py", "bulk_import.py", "locate.py", "merge_assertions.py", "access.py", "query.py"]
 COPY_METHOD = ["rules.md", "rules.cs.md", "reading-records.md"]
 
 PROAVUS_README = """# .proavus – pinned copy of the Proavus framework
@@ -211,28 +212,6 @@ def protect_plugin(repo: Path, also: list[Path] | None = None) -> list[str]:
 
 
 # ------------------------------------------------------------- START-HERE
-def _session_key(s):
-    return (str(s.data.get("date", "")), s.id)
-
-
-def open_task_items(sessions) -> list[tuple[str, dict]]:
-    """Open human tasks (ADR 0037, 0039): (session ID, task as {task, status, …}).
-
-    Tasks with a state: the open ones from all sessions. Plain-text tasks cannot
-    be closed, so only those of the latest session count.
-    """
-    sessions = sorted(sessions, key=_session_key)
-    latest = sessions[-1].id if sessions else None
-    out = []
-    for s in sessions:
-        for task in s.data.get("human_tasks") or []:
-            if isinstance(task, str) and s.id == latest:
-                out.append((s.id, {"task": task, "status": "open"}))
-            elif isinstance(task, dict) and task.get("status") == "open":
-                out.append((s.id, task))
-    return out
-
-
 def open_tasks(sessions) -> list[tuple[str, str, str | None]]:
     """Open human tasks as (session ID, task, for whom) – the short form of the map."""
     return [(sid, str(t.get("task", "")), t.get("for")) for sid, t in open_task_items(sessions)]
@@ -242,11 +221,6 @@ def task_line(lab: Labeler, task: dict) -> str:
     """A task in words, with whom it is for and the conflict or inquiry it serves (ADR 0047)."""
     text = str(task.get("task", "")) + (f" ({task['for']})" if task.get("for") else "")
     return text + "".join(f" – {lab.ref(task[k])}" for k in ("conflict", "inquiry") if task.get(k))
-
-
-def waiting_inquiries(inquiries) -> list:
-    """Inquiries not closed yet (ADR 0036), oldest first."""
-    return sorted((i for i in inquiries if i.data.get("status") != "closed"), key=lambda i: (str(i.data.get("sent", "")), i.id))
 
 
 def inquiry_state(i) -> str:
