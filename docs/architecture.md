@@ -231,24 +231,42 @@ vlastníka. Převod repa do organizace zachová historii i odkazy.
 ## 5. Datová a technická vrstva
 
 ```
-Markdown + YAML (zdroj pravdy, v gitu)
-      │  tools/build_index.py
-      ▼
-SQLite (lokální, odvozený, není v gitu): dotazy · fulltext · fonetika
-      │  tools/build_views.py
-      ▼
-START-HERE.md · views/mapa.html · rodokmen.ged  (lokálně, ne v gitu)  →  případně import do webtrees
+Markdown + YAML (zdroj pravdy, v gitu; zapisuje jen sezení s badatelem)
+      │  tools/proavuslib/model.py – jeden výklad dat: aliasy, žijící,
+      │  nejlepší fakt, rodina
+      ├────────────────────┬──────────────────────────────┐
+      ▼                    ▼                              ▼
+validate.py      build_views.py                 views/proavus.db – SQLite
+                 START-HERE.md · views/mapa.html  mezipaměť, sama se přestaví
+                 · rodokmen.ged                   při změně otisku obsahu
+                 → případně webtrees                     │  tools/query.py
+                                                         ▼
+                                       pojmenované dotazy pro agenty (jen čtou)
 ```
+
+Generované výstupy jsou lokální, ne v gitu.
 
 | Prvek | Standard | Přínos |
 |---|---|---|
 | Datový model | tvrzení → závěry o osobách, podle GPS a GEDCOM X | závěr stojí na doložených tvrzeních |
 | Schéma souborů | JSON Schema (draft 2020-12) | neúplný záznam neprojde |
 | Nejistá data | podmnožina EDTF | `1935?`, `1904/1906`; kontrola časových nesmyslů |
-| Varianty jmen | Daitch-Mokotoff / Beider-Morse (fáze 3) | Novák = Nowak = Nowack jedním dotazem |
+| Varianty jmen | normalizace, Daitch–Mokotoff, slovník křestních jmen v regionu ([ADR 0069](decisions/0069-query-layer.md)) | Novák = Nowak = Nowack, Václav = Wenzel jedním dotazem |
 | Místa | ID z GOV + historické a jazykové varianty | jednoznačné farnosti |
-| Fulltext | SQLite FTS5 (fáze 3) | hledání v přepisech a dokumentech |
+| Fulltext | SQLite FTS5 v indexu ([ADR 0069](decisions/0069-query-layer.md)) | hledání v přepisech a dokumentech |
 | Export | GEDCOM 5.5.1, později 7, s QUAY | strom bez ruční práce |
+
+**Dotazovací vrstva** ([ADR 0069](decisions/0069-query-layer.md)). Validátor,
+mapa i index čtou data přes jeden model (`proavuslib/model.py`), takže se
+shodnou v tom, kdo žije, které datum je nejlepší a kdo je kdo po sloučení.
+Index `views/proavus.db` je jen mezipaměť: `query.py` porovná otisk obsahu
+(cesta, velikost a čas změny souborů, `repo.yaml`, verze) a při změně index
+přestaví, takže vidí i neuložené změny. Počítané hodnoty zapisuje Python,
+SQL je jen přebírá. Agenti se ptají pojmenovanými příkazy (`person`,
+`ancestors`, `frontier`, `links`, `search`, `searched`, `todo`); `sql` jen
+pro čtení je nouzová cesta. Každý řádek odpovědi nese ID a cestu, odpověď
+uvádí, jak je úplná. Index obsahuje všechno, včetně žijících, a smí jen tam,
+kde smí klon repa. Sdílená projekce ani cloudová databáze se nestaví.
 
 **Proč ne databázový server:** databázi nejde slučovat ani kontrolovat přes
 git, chybí historie změn, potřebuje provoz a nevydrží desítky let bez
