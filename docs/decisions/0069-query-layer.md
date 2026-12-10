@@ -80,10 +80,10 @@ i dotazy ho sdílejí. Vytahuje se beze změny chování.
 |---|---|
 | `person ID` | jména, verze faktů se zdroji a stavem čtení, rodina, rozpory, otázky – stejný výběr jako karta v mapě |
 | `ancestors ID [--gen N]` | předkové, jistota hran, hrana stojící na zápisu čteném jednou, nejslabší článek linie |
-| `frontier [ID]` | hranice výzkumu: předek bez rodiče, hrana jen `possible`, rozhodující zápis čtený jednou, otevřené rozpory a otázky na linii; řazeno podle počtu předků za položkou |
+| `frontier [ID] [--limit N]` | hranice výzkumu (výchozí osoba `map.root`): hrana slabší než `probable`, zápis čtený jednou pod hranou (druhé čtení), osoba na linii bez obou rodičů s počtem hledání pod příjmením, otevřené rozpory a otázky na linii; řazeno podle počtu známých předků za položkou (`behind`) |
 | `links ID` | co na entitu odkazuje (hlavička i text, včetně „Merged from“) |
-| `search TEXT [--variants]` | fulltext a varianty jmen |
-| `searched --name … [--place …] [--years …]` | co už bylo prohledáno a čím; které negativy nová varianta jména znovu otevírá (pravidlo 6) |
+| `search TEXT [--variants]` | fulltext; s `--variants` i jiné tvary jména, které se v repu vyskytují, s úrovní shody |
+| `searched --name … [--place …] [--years …]` | co už bylo prohledáno a čím, i pod jinými tvary jména (sloupec `match`); které negativy nová varianta jména znovu otevírá (`reopened`, pravidlo 6); jiná čtení počátečního písmene jako návrh |
 | `todo` | otevřené úkoly člověka, dotazy úřadům bez odpovědi, nevyřízená vodítka |
 | `sql "SELECT …"` | nouzová cesta, jen pro čtení (`mode=ro`, `PRAGMA query_only`) |
 
@@ -99,17 +99,29 @@ i dotazy ho sdílejí. Vytahuje se beze změny chování.
   visící odkaz typu `header`. Krok ve šabloně `validate.yml`, bez
   artefaktu a bez tajných klíčů, s akcemi připnutými podle ADR 0043.
 
-**Varianty jmen.** `tools/proavuslib/names.py`:
+**Varianty jmen.** `tools/proavuslib/names.py`, slovo po slovu, čtyři
+úrovně od nejsilnější:
 
-- normalizace: malá písmena, bez diakritiky, česko-německý pravopis
-  (w→v, cz→č, sch→š, ck→k, th→t, y→i), ženská přípona;
-- Daitch–Mokotoff pro příjmení (Novák = Nowak = Nowack); fonetika z §5 se
-  tím přesouvá z fáze 3 sem;
-- slovník křestních jmen `regions/cz/given_names.yaml` (Václav = Wenzel =
-  Wenceslaus …), jen obecná jména;
-- záměny při čtení (počáteční P / Š / Ř / R) jen jako *návrh* další
-  varianty, nikdy jako automatické propojení;
-- použití: `search --variants` a `searched`.
+- `exact`: malá písmena, bez diakritiky, ženský tvar příjmení (Pokusná =
+  Pokusný, Nováková = Novák);
+- `spelling`: česko-německý pravopis (w→v, cz→c, sch→s, ck→k, th→t, y→i,
+  zdvojená písmena jako jedno): Novák = Nowak = Nowack;
+- `given`: slovník křestních jmen regionu, `regions/cz/names.yaml`
+  (Václav = Wenzel = Wenceslaus …), jen obecná jména; tvar stojí jen
+  v jednom řádku (test);
+- `phonetic`: Daitch–Mokotoff (Černík = Tschernik, ř jako rz), jen pro
+  slova mimo slovník křestních jmen – křestní jména znějí podobně napříč
+  jmény i pohlavími (Jan, Jana). Fonetika z §5 se tím přesouvá z fáze 3
+  sem. Může to být jiné jméno; odpověď to říká.
+- záměny při čtení (počáteční P / Š / Ř / R, `misread_initials` ve stejném
+  souboru) jen jako *návrh* dalšího hledání, nikdy jako shoda ani
+  propojení;
+- index drží klíče všech úrovní v tabulce `name_key` (jména osob, jména
+  účastníků zápisů tak, jak jsou psaná, jména hledání v coverage);
+  `names.yaml` je v otisku indexu, takže změna slovníku index přestaví;
+- použití: `search --variants`, `searched` a `frontier` (kolik hledání už
+  příjmení má). Negativ, který daný tvar jména mezi svými jmény neměl
+  (shoda horší než `exact`), je znovu otevřený (pravidlo 6).
 
 **Soukromí.** Index obsahuje všechno (projekce `full`) a smí jen tam, kde
 smí klon repa. Sdílená projekce se teď nestaví. Kdyby byla potřeba, pak jen

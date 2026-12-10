@@ -11,10 +11,15 @@ Usage:  uv run .proavus/tools/query.py [--repo .] [--json] COMMAND …
                                  conflicts, questions – the card as the map shows it
   ancestors ID [--gen N]         ancestors, confidence of each link, links resting on a record read
                                  once, the weakest link of each line
+  frontier [ID]                  where the line is weakest and what to do next: weak links, records
+                                 to read a second time, persons without parents, open conflicts and
+                                 questions – by the number of ancestors behind each (default: map.root)
   links ID                       what links to an entity: headers and text, merged IDs too
-  search TEXT                    full text of all files
+  search TEXT [--variants]       full text of all files; --variants adds the other forms of a name
   searched --name N [--place P] [--years 1850-1870]
-                                 what has been searched already, where, how and with what result
+                                 what has been searched already, where, how and with what result –
+                                 also under other forms of the name, and which negatives a new form
+                                 reopens (rule 6)
   todo                           open human tasks, inquiries without an answer, open leads and pointers
   sql "SELECT …"                 read-only SQL on the index, when no named query fits
   --selfcheck                    rebuild the index and check it (integrity, links in headers)
@@ -36,7 +41,6 @@ import json
 import re
 import sqlite3
 import sys
-import unicodedata
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -45,6 +49,7 @@ sys.path.insert(0, str(TOOLS_DIR))
 
 from family_repo import check_family_repo, framework_version  # noqa: E402
 from proavuslib import index as idx  # noqa: E402
+from proavuslib import names as namelib  # noqa: E402
 from proavuslib.frontmatter import load_yaml  # noqa: E402
 from proavuslib.model import CONFIDENCE, confidence_rank  # noqa: E402
 
@@ -116,16 +121,15 @@ def _index_line(index: idx.Index) -> str:
     return f"index {index.fingerprint[:12]} ({'rebuilt now' if index.rebuilt else 'up to date'}), projection {idx.PROJECTION}"
 
 
-def plain(text) -> str:
-    """Lower case without diacritics, words separated by single spaces."""
-    decomposed = unicodedata.normalize("NFKD", str(text or ""))
-    return " ".join("".join(c for c in decomposed if not unicodedata.combining(c)).casefold().split())
+plain = namelib.fold
 
 
 # ----------------------------------------------------------------- helpers
 class Q:
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, names: namelib.Names | None = None, config: dict | None = None):
         self.c = conn
+        self.names = names or namelib.Names()
+        self.config = config or {}
 
     def all(self, sql: str, *args) -> list[dict]:
         return [dict(r) for r in self.c.execute(sql, args).fetchall()]
@@ -159,6 +163,26 @@ class Q:
         total = sum(n.values())
         return (f"facts with a place ID: {n.get('stated', 0)} of {total}; place taken from the record: {n.get('from_record', 0)}; "
                 f"only as written: {n.get('as_written', 0)}; no place: {n.get('none', 0)}")
+
+    def name_matches(self, text: str, sources=("coverage",)) -> dict[tuple[str, str, str], tuple[str, list[str]]]:
+        """Names in which every word of text is found, by name_key: (entity, source, name) → (weakest level, words)."""
+        per_word = []
+        for word in namelib.WORD.findall(str(text)):
+            keys, found = self.names.keys(word), {}
+            for level in namelib.LEVELS:
+                if not keys[level]:
+                    continue
+                rows = self.all(f"SELECT DISTINCT entity_id, source, name, word FROM name_key WHERE level = ? "
+                                f"AND key IN ({', '.join('?' * len(keys[level]))}) AND source IN ({', '.join('?' * len(sources))})",
+                                level, *sorted(keys[level]), *sources)
+                for r in rows:
+                    found.setdefault((r["entity_id"], r["source"], r["name"]), (level, r["word"]))
+            per_word.append(found)
+        if not per_word:
+            raise QueryError("give a name")
+        common = set(per_word[0]).intersection(*per_word[1:])
+        return {k: (max((f[k][0] for f in per_word), key=namelib.LEVELS.index), [f[k][1] for f in per_word])
+                for k in common}
 
     def problems(self) -> str | None:
         n = self.one("SELECT COUNT(*) AS n FROM problem")["n"]
@@ -245,14 +269,14 @@ def _citation(c: dict) -> str:
     return next((str(c[k]) for k in ("source_id", "oral_id", "coverage_id") if c[k]), "")
 
 
-def cmd_ancestors(q: Q, args) -> Answer:
-    root = q.entity(args.id, "person")["id"]
-    ans = Answer(f"Ancestors of {q.name(root)} ({root})")
-    rows, seen = [], {root}
+def _line(q: Q, root: str, max_gen: int | None = None) -> list[dict]:
+    """The own parent links of the line above root, generation by generation: child, parent, the link, the weakest
+    confidence rank on the line up to it, and whether the parent is already listed (two lines meet)."""
+    links, seen = [], {root}
     queue = [(root, 0, -1)]          # person, generation, worst confidence rank on the line so far
     while queue:
         child, gen, worst = queue.pop(0)
-        if args.gen is not None and gen >= args.gen:
+        if max_gen is not None and gen >= max_gen:
             continue
         rels = q.all("SELECT r.id, r.confidence, r.subtype, r.read_once FROM relationship r JOIN party c ON c.rel_id = r.id "
                      "WHERE r.own = 1 AND c.role = 'child' AND c.person_id = ? AND COALESCE(r.confidence, '') != 'disproved' "
@@ -262,14 +286,24 @@ def cmd_ancestors(q: Q, args) -> Answer:
                 pid = parent["person_id"]
                 line = max(worst, confidence_rank(rel["confidence"]))
                 repeat = pid in seen and pid != "unknown"
-                rows.append({"gen": gen + 1, "id": pid, "path": q.path(pid) or "", "name": q.name(pid), "child": child,
-                             "via": rel["id"], "via_path": q.path(rel["id"]), "confidence": rel["confidence"],
-                             "read_once": rel["read_once"] or "",
-                             "weakest_on_line": CONFIDENCE[line] if line < len(CONFIDENCE) else "missing",
-                             "repeat": "already listed" if repeat else ""})
+                links.append({"gen": gen + 1, "child": child, "parent": pid, "rel": rel, "line": line, "repeat": repeat})
                 if pid != "unknown" and not repeat:
                     seen.add(pid)
                     queue.append((pid, gen + 1, line))
+    return links
+
+
+def cmd_ancestors(q: Q, args) -> Answer:
+    root = q.entity(args.id, "person")["id"]
+    ans = Answer(f"Ancestors of {q.name(root)} ({root})")
+    rows = []
+    for link in _line(q, root, args.gen):
+        pid, rel, line = link["parent"], link["rel"], link["line"]
+        rows.append({"gen": link["gen"], "id": pid, "path": q.path(pid) or "", "name": q.name(pid), "child": link["child"],
+                     "via": rel["id"], "via_path": q.path(rel["id"]), "confidence": rel["confidence"],
+                     "read_once": rel["read_once"] or "",
+                     "weakest_on_line": CONFIDENCE[line] if line < len(CONFIDENCE) else "missing",
+                     "repeat": "already listed" if link["repeat"] else ""})
     ans.add("Ancestors", ["gen", "id", "path", "name", "child", "via", "via_path", "confidence", "read_once", "weakest_on_line",
                           "repeat"], rows)
     weak = sum(1 for r in rows if r["confidence"] not in ("proved", "probable"))
@@ -277,6 +311,123 @@ def cmd_ancestors(q: Q, args) -> Answer:
     ans.complete.append(f"{len({r['id'] for r in rows if r['id'] != 'unknown'})} ancestors in "
                         f"{max((r['gen'] for r in rows), default=0)} generations; links weaker than probable: {weak}; "
                         f"links resting on a record read once: {once}")
+    return ans
+
+
+def cmd_frontier(q: Q, args) -> Answer:
+    """Where the line is weakest and what to do next, by the number of known ancestors behind each item."""
+    start = args.id or ((q.config.get("map") or {}).get("root") if isinstance(q.config.get("map"), dict) else None)
+    if not start:
+        raise QueryError("frontier: give a person ID, or set map.root in repo.yaml")
+    root = q.entity(start, "person")["id"]
+    ans = Answer(f"Frontier of the line of {q.name(root)} ({root})")
+    links = _line(q, root)
+    parents: dict[str, list[dict]] = {}
+    gen_of = {root: 0}
+    for link in links:
+        parents.setdefault(link["child"], []).append(link)
+        if link["parent"] != "unknown":
+            gen_of.setdefault(link["parent"], link["gen"])
+    memo: dict[str, frozenset] = {}
+
+    def behind(pid: str) -> frozenset:
+        """The known ancestors of a person."""
+        if pid not in memo:
+            memo[pid] = frozenset()                  # a loop in the data cannot recurse for ever
+            out: set[str] = set()
+            for link in parents.get(pid, []):
+                if link["parent"] != "unknown":
+                    out |= {link["parent"]} | behind(link["parent"])
+            memo[pid] = frozenset(out)
+        return memo[pid]
+
+    def above(link: dict) -> frozenset:
+        """The ancestors a link carries: the parent and everyone behind."""
+        return frozenset() if link["parent"] == "unknown" else frozenset({link["parent"]}) | behind(link["parent"])
+
+    limit = args.limit
+    # 1. links weaker than probable
+    weak = [link for link in links if link["rel"]["confidence"] not in ("proved", "probable")]
+    weak.sort(key=lambda l: (-len(above(l)), l["gen"], l["rel"]["id"]))
+    ans.add("Weak links", ["behind", "gen", "id", "path", "name", "child", "via", "via_path", "confidence", "read_once"],
+            [{"behind": len(above(l)), "gen": l["gen"], "id": l["parent"], "path": q.path(l["parent"]) or "",
+              "name": q.name(l["parent"]), "child": l["child"], "via": l["rel"]["id"], "via_path": q.path(l["rel"]["id"]),
+              "confidence": l["rel"]["confidence"] or "missing", "read_once": l["rel"]["read_once"] or ""} for l in weak[:limit]])
+    # 2. records read once that links rest on: a second reading settles everyone behind them
+    by_record: dict[str, list[dict]] = {}
+    for link in links:
+        for rec in (link["rel"]["read_once"] or "").split():
+            by_record.setdefault(rec, []).append(link)
+    reads = []
+    for rec, under in by_record.items():
+        r = q.one("SELECT event_type, event_date FROM record WHERE id = ?", rec) or {}
+        carried = frozenset().union(*(above(l) for l in under))
+        reads.append({"behind": len(carried), "id": rec, "path": q.path(rec) or "",
+                      "event": " ".join(str(x) for x in (r.get("event_type"), r.get("event_date")) if x),
+                      "links": " ".join(sorted({l["rel"]["id"] for l in under})),
+                      "for": ", ".join(sorted({q.name(l["parent"]) for l in under}))})
+    reads.sort(key=lambda r: (-r["behind"], r["id"]))
+    ans.add("Second readings", ["behind", "id", "path", "event", "links", "for"], reads[:limit])
+    # 3. persons on the line without both parents, nearest generation first
+    missing = []
+    for pid, gen in sorted(gen_of.items(), key=lambda x: (x[1], q.name(x[0]), x[0])):
+        known = [l for l in parents.get(pid, []) if l["parent"] != "unknown"]
+        unknown = [l["rel"]["id"] for l in parents.get(pid, []) if l["parent"] == "unknown"]
+        if len(known) >= 2:
+            continue
+        if not known:
+            what = "father and mother"
+        else:
+            sex = (q.one("SELECT sex FROM person WHERE id = ?", known[0]["parent"]) or {}).get("sex")
+            what = {"male": "mother", "female": "father"}.get(sex, "a parent")
+        if unknown:
+            what += f" (unknown in {', '.join(unknown)})"
+        p = q.one("SELECT birth_type, birth_date, birth_place FROM person WHERE id = ?", pid) or {}
+        born = " ".join(x for x in (SIGN.get(p.get("birth_type"), "") if p.get("birth_date") else "", p.get("birth_date"),
+                                    p.get("birth_place")) if x)
+        surname = (namelib.WORD.findall(q.name(pid)) or [""])[-1]
+        searches = sorted({k[0] for k, (level, _) in q.name_matches(surname).items() if level == "exact"}) if surname else []
+        negative = sum(1 for c in searches if (q.one("SELECT result FROM coverage WHERE id = ?", c) or {}).get("result") == "negative")
+        missing.append({"gen": gen, "id": pid, "path": q.path(pid) or "", "name": q.name(pid), "missing": what, "born": born,
+                        "surname_searched": f"{len(searches)} ({negative} negative)" if searches else "not yet"})
+    ans.add("Missing parents", ["gen", "id", "path", "name", "missing", "born", "surname_searched"], missing[:limit])
+    # 4. open conflicts and questions about the line
+    people = set(gen_of)
+    concerns: dict[str, set[str]] = {}               # a referenced ID → the persons of the line it concerns
+    for pid in people:
+        concerns.setdefault(pid, set()).add(pid)
+    marks = ", ".join("?" * len(people))
+    for f in q.all(f"SELECT id, subject_id FROM fact WHERE subject_id IN ({marks})", *people):
+        concerns.setdefault(f["id"], set()).add(f["subject_id"])
+    for link in links:
+        concerns.setdefault(link["rel"]["id"], set()).update(x for x in (link["child"], link["parent"]) if x in people)
+
+    def weight(persons: set[str]) -> int:
+        return max((1 + len(behind(p)) for p in persons), default=0)
+    open_items = []
+    for c in q.all("SELECT id, status, decides FROM conflict WHERE status IN ('open', 'unresolved') ORDER BY id"):
+        about = set().union(*(concerns.get(a["ref_id"], set()) for a in
+                              q.all("SELECT ref_id FROM conflict_about WHERE conflict_id = ?", c["id"])))
+        if about:
+            open_items.append({"behind": weight(about), "kind": "conflict", "id": c["id"], "path": q.path(c["id"]),
+                               "about": ", ".join(sorted(q.name(p) for p in about)), "status": c["status"],
+                               "what": c["decides"] or ""})
+    for x in q.all("SELECT id, status, title FROM question WHERE status IN ('open', 'in-progress') ORDER BY id"):
+        about = {s["person_id"] for s in q.all("SELECT person_id FROM question_subject WHERE question_id = ?", x["id"])} & people
+        if about:
+            open_items.append({"behind": weight(about), "kind": "question", "id": x["id"], "path": q.path(x["id"]),
+                               "about": ", ".join(sorted(q.name(p) for p in about)), "status": x["status"], "what": x["title"] or ""})
+    open_items.sort(key=lambda r: (-r["behind"], r["id"]))
+    ans.add("Open conflicts and questions", ["behind", "kind", "id", "path", "about", "status", "what"], open_items[:limit])
+
+    gens = max((l["gen"] for l in links), default=0)
+    ans.complete.append(f"{len(people) - 1} ancestors in {gens} generations: {len(weak)} links weaker than probable, "
+                        f"{len(reads)} records read once under links, {len(missing)} persons without both parents, "
+                        f"{len(open_items)} open conflicts and questions")
+    ans.complete.append("behind: the known ancestors an item carries – settle it and they stand firmer; "
+                        "surname_searched: searches under the surname (exact form) – details: searched --name")
+    if max(len(weak), len(reads), len(missing), len(open_items)) > limit:
+        ans.complete.append(f"at most {limit} rows per section (--limit)")
     return ans
 
 
@@ -299,22 +450,49 @@ def cmd_links(q: Q, args) -> Answer:
     return ans
 
 
+def _fts(word_forms: list[set[str]]) -> str:
+    """An FTS5 query: every word, in any of its forms."""
+    quote = lambda w: '"' + w.replace('"', '""') + '"'      # noqa: E731
+    return " AND ".join("(" + " OR ".join(quote(f) for f in sorted(forms)) + ")" for forms in word_forms)
+
+
 def cmd_search(q: Q, args) -> Answer:
     text = " ".join(args.text)
-    ans = Answer(f"Search: {text}")
+    ans = Answer(f"Search: {text}" + (" (with other forms of the name)" if args.variants else ""))
+    word_forms = [{w} for w in text.split()]
+    if args.variants:
+        forms: dict[str, dict] = {}
+        word_forms = []
+        for word in namelib.WORD.findall(text):
+            found = {word}
+            for (_, source, name), (level, ws) in q.name_matches(word, ("person", "participant", "coverage")).items():
+                form = ws[0]
+                found.add(form)
+                entry = forms.setdefault(namelib.fold(form), {"form": form, "for": word, "level": level, "names": set()})
+                if namelib.LEVELS.index(level) < namelib.LEVELS.index(entry["level"]):
+                    entry["level"] = level
+                entry["names"].add((source, name))
+            word_forms.append(found)
+        rows = sorted(({"form": f["form"], "for": f["for"], "level": f["level"], "in_names": len(f["names"])}
+                       for f in forms.values()), key=lambda r: (r["for"], namelib.LEVELS.index(r["level"]), -r["in_names"], r["form"]))
+        ans.add("Forms of the name", ["for", "form", "level", "in_names"], rows)
     mode = q.one("SELECT value FROM meta WHERE key = 'fulltext'")
     if mode and mode["value"] == "fts5":
-        match = " ".join('"' + w.replace('"', '""') + '"' for w in text.split())
         rows = q.all("SELECT t.id, e.type, e.path, e.title, snippet(text_index, 1, '[', ']', '…', 12) AS snippet "
                      "FROM text_index t JOIN entity e ON e.id = t.id WHERE text_index MATCH ? ORDER BY rank LIMIT ?",
-                     match, args.limit)
+                     _fts(word_forms), args.limit)
     else:
-        like = f"%{text}%"
-        rows = q.all("SELECT id, type, path, title, '' AS snippet FROM entity WHERE body LIKE ? OR header_json LIKE ? "
-                     "ORDER BY id LIMIT ?", like, like, args.limit)
+        where = " AND ".join("(" + " OR ".join("(body LIKE ? OR header_json LIKE ?)" for _ in forms) + ")" for forms in word_forms)
+        values = [v for forms in word_forms for f in sorted(forms) for v in (f"%{f}%", f"%{f}%")]
+        rows = q.all(f"SELECT id, type, path, title, '' AS snippet FROM entity WHERE {where} ORDER BY id LIMIT ?", *values, args.limit)
     ans.add("Found", ["id", "type", "path", "title", "snippet"], rows)
-    ans.complete.append(f"{len(rows)} files (at most {args.limit}); exact words, without diacritics – "
-                        "name variants (Novák = Nowak) come with ADR 0069 step 4")
+    if args.variants:
+        ans.complete.append(f"{len(rows)} files (at most {args.limit}) with any form of each word; levels: exact (also a woman's "
+                            "surname), spelling (w/v, y/i …), given (one given name), phonetic (Daitch–Mokotoff – may be "
+                            "another name, check)")
+    else:
+        ans.complete.append(f"{len(rows)} files (at most {args.limit}); exact words, without diacritics – "
+                            "--variants adds other forms of a name (Nowak, Josephus)")
     return ans
 
 
@@ -327,17 +505,20 @@ def _years_arg(text: str) -> tuple[int, int]:
 
 
 def cmd_searched(q: Q, args) -> Answer:
-    words = plain(args.name).split()
-    if not words:
+    if not namelib.WORD.findall(args.name or ""):
         raise QueryError("searched: give --name")
     place = plain(args.place) if args.place else None
     years = _years_arg(args.years) if args.years else None
     ans = Answer(f"Searched: {args.name}" + (f", {args.place}" if args.place else "") + (f", {args.years}" if args.years else ""))
+    best: dict[str, tuple[str, str]] = {}            # coverage → (strongest level, the name of the search)
+    for (cid, _, name), (level, _) in q.name_matches(args.name).items():
+        if cid not in best or namelib.LEVELS.index(level) < namelib.LEVELS.index(best[cid][0]):
+            best[cid] = (level, name)
     rows, undated = [], 0
     for cov in q.all("SELECT c.*, s.title AS source_title FROM coverage c LEFT JOIN source s ON s.id = c.source_id ORDER BY c.on_date, c.id"):
-        names = [r["name"] for r in q.all("SELECT name FROM coverage_name WHERE coverage_id = ? ORDER BY rowid", cov["id"])]
-        if not any(set(words) <= set(plain(n).split()) for n in names):
+        if cov["id"] not in best:
             continue
+        names = [r["name"] for r in q.all("SELECT name FROM coverage_name WHERE coverage_id = ? ORDER BY rowid", cov["id"])]
         ranges = q.all("SELECT * FROM coverage_range WHERE coverage_id = ? ORDER BY n", cov["id"])
         if place and place not in plain(cov["source_title"]) and not any(place in plain(r["part"]) for r in ranges):
             continue
@@ -347,14 +528,32 @@ def cmd_searched(q: Q, args) -> Answer:
                 continue
             if not dated:
                 undated += 1
+        level = best[cov["id"]][0]
         rows.append({"id": cov["id"], "path": q.path(cov["id"]), "source": cov["source_id"], "source_title": cov["source_title"] or "",
-                     "method": cov["method"], "result": cov["result"], "names": "; ".join(names),
-                     "ranges": "; ".join(_range(r) for r in ranges), "by": cov["by"], "on": cov["on_date"],
-                     "searched_by": cov["searched_by"] or ""})
-    ans.add("Searches", ["id", "path", "source", "source_title", "method", "result", "names", "ranges", "by", "on", "searched_by"], rows)
-    negative = sum(1 for r in rows if r["result"] == "negative")
-    ans.complete.append(f"{len(rows)} searches with this name, {negative} negative; matched by exact name words "
-                        "(other spellings: ADR 0069 step 4)" + (f"; {undated} without dates in their ranges (kept)" if undated else ""))
+                     "method": cov["method"], "result": cov["result"], "match": level,
+                     "reopened": "yes" if cov["result"] == "negative" and level != "exact" else "",
+                     "names": "; ".join(names), "ranges": "; ".join(_range(r) for r in ranges), "by": cov["by"],
+                     "on": cov["on_date"], "searched_by": cov["searched_by"] or ""})
+    ans.add("Searches", ["id", "path", "source", "source_title", "method", "result", "match", "reopened", "names", "ranges", "by",
+                         "on", "searched_by"], rows)
+    surname = namelib.WORD.findall(args.name)[-1]
+    readings = []
+    for other in q.names.misreadings(surname):
+        exact = {k[0] for k, (level, _) in q.name_matches(other).items() if level == "exact"}
+        results = [(q.one("SELECT result FROM coverage WHERE id = ?", c) or {}).get("result") for c in exact]
+        readings.append({"reading": other, "searched": len(exact), "negative": results.count("negative")})
+    if readings:
+        ans.add("Other readings of the initial (suggestions – search them, never link by them)", ["reading", "searched", "negative"],
+                readings)
+    negative = [r for r in rows if r["result"] == "negative"]
+    reopened = sum(1 for r in negative if r["reopened"])
+    by_level = ", ".join(f"{lvl} {n}" for lvl in namelib.LEVELS if (n := sum(1 for r in rows if r["match"] == lvl)))
+    ans.complete.append(f"{len(rows)} searches match the name ({by_level or 'none'}), {len(negative)} negative; "
+                        + (f"{reopened} of them reopened – this form was not among their names (rule 6)" if reopened
+                           else "no negative reopened by this form")
+                        + (f"; {undated} without dates in their ranges (kept)" if undated else ""))
+    if any(r["match"] == "phonetic" for r in rows):
+        ans.complete.append("phonetic matches (Daitch–Mokotoff) may be another name – check them")
     return ans
 
 
@@ -415,15 +614,19 @@ def selfcheck(index: idx.Index) -> list[str]:
     return problems
 
 
-COMMANDS = {"person": cmd_person, "ancestors": cmd_ancestors, "links": cmd_links, "search": cmd_search,
-            "searched": cmd_searched, "todo": cmd_todo, "sql": cmd_sql}
+COMMANDS = {"person": cmd_person, "ancestors": cmd_ancestors, "frontier": cmd_frontier, "links": cmd_links,
+            "search": cmd_search, "searched": cmd_searched, "todo": cmd_todo, "sql": cmd_sql}
+
+
+def repo_config(repo: Path) -> dict:
+    config = load_yaml((repo / "repo.yaml").read_text(encoding="utf-8")) or {}
+    return config if isinstance(config, dict) else {}
 
 
 def map_settings(repo: Path) -> tuple[str, bool]:
     """Language of place names and map.living_places, as the map uses them – so a card here is the card there."""
     from build_views import LABELS, default_lang
-    config = load_yaml((repo / "repo.yaml").read_text(encoding="utf-8")) or {}
-    config = config if isinstance(config, dict) else {}
+    config = repo_config(repo)
     settings = config.get("map") if isinstance(config.get("map"), dict) else {}
     lang = settings.get("lang") if settings.get("lang") in LABELS else default_lang(config)
     return lang, settings.get("living_places") is True
@@ -446,10 +649,14 @@ def main(argv: list[str] | None = None, today: dt.date | None = None) -> int:
     p = sub.add_parser("ancestors", help="ancestors with the confidence of each link")
     p.add_argument("id")
     p.add_argument("--gen", type=int, help="generations (default: all)")
+    p = sub.add_parser("frontier", help="weak links, second readings, missing parents, open conflicts and questions")
+    p.add_argument("id", nargs="?", help="a person (default: map.root of repo.yaml)")
+    p.add_argument("--limit", type=int, default=15, help="rows per section (default 15)")
     p = sub.add_parser("links", help="what links to an entity")
     p.add_argument("id")
     p = sub.add_parser("search", help="full text")
     p.add_argument("text", nargs="+")
+    p.add_argument("--variants", action="store_true", help="also other forms of a name (spelling, given name, sound)")
     p.add_argument("--limit", type=int, default=50)
     p = sub.add_parser("searched", help="what has been searched already")
     p.add_argument("--name", required=True)
@@ -480,7 +687,8 @@ def main(argv: list[str] | None = None, today: dt.date | None = None) -> int:
     try:
         conn = index.connect()
         try:
-            answer = COMMANDS[args.cmd](Q(conn), args)
+            config = repo_config(repo)
+            answer = COMMANDS[args.cmd](Q(conn, namelib.load(FRAMEWORK, config.get("regions")), config), args)
             problems = Q(conn).problems()
             if problems:
                 answer.complete.append(problems)

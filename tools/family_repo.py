@@ -84,7 +84,7 @@ the framework repository (Proavus ADR 0014).
 
 From Proavus (https://github.com/petrbelohlavek/proavus), © 2026 Petr Bělohlávek
 and Proavus contributors: `tools/` under MIT, `schema/` and
-`regions/*/schema-ext.yaml` under CC0 1.0, `method/` under CC BY 4.0.
+`regions/*/schema-ext.yaml` and `regions/*/names.yaml` under CC0 1.0, `method/` under CC BY 4.0.
 """
 
 
@@ -120,6 +120,7 @@ def install_tools(repo: Path) -> None:
     for name in COPY_DIRS:
         shutil.copytree(FRAMEWORK / name, target / name, ignore=ignore)
     for ext in sorted([*(FRAMEWORK / "regions").glob("*/schema-ext.yaml"), *(FRAMEWORK / "regions").glob("*/portals.yaml"),
+                       *(FRAMEWORK / "regions").glob("*/names.yaml"),
                        *(FRAMEWORK / "regions").glob("*/access.yaml")]):
         dest = target / "regions" / ext.parent.name
         dest.mkdir(parents=True, exist_ok=True)

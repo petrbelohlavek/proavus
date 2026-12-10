@@ -109,10 +109,14 @@ Follow the method:
 - Questions about the data before reading many files: `uv run
   .proavus/tools/query.py person <P-ID>` (the card of the map with every
   version of a fact and its sources, the family, conflicts, questions),
-  `ancestors <P-ID>`, `links <ID>`, `search <text>`, `searched --name <name>
-  [--place P] [--years 1850-1870]` (what was searched already), `todo`;
+  `ancestors <P-ID>`, `frontier` (where the line is weakest and what to do
+  next), `links <ID>`, `search <text> [--variants]`, `searched --name <name>
+  [--place P] [--years 1850-1870]` (what was searched already, under every
+  form of the name, and which negatives a new form reopens – rule 6), `todo`;
   `--json` for JSON, `sql "SELECT …"` read only when nothing else fits
   (ADR 0069). The index `views/proavus.db` rebuilds itself when a file changes.
+  A phonetic match or another reading of an initial is a lead to search, never
+  a link.
 - Page → image: `uv run .proavus/tools/locate.py <SO-ID> --page N [--volume V]`
   from the anchors in the source's `image_map`. No map yet, an estimate or
   a break → read the page number on the image and add an anchor

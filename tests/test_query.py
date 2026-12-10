@@ -221,6 +221,53 @@ class Research(QueryCase):
         self.assertIn("C-20261020-ab-c03", ids)                 # a database query without dates is kept
         self.assertEqual(self.answer("searched", "--name", "Nowak")["sections"]["Searches"], [])
 
+    def test_searched_other_forms_reopen_negatives(self):
+        """Rule 6: a form of the name a negative did not list reopens it; a woman's form does not."""
+        rows = self.answer("searched", "--name", "Pokusná")["sections"]["Searches"]
+        self.assertEqual({(r["id"], r["match"], r["reopened"]) for r in rows},
+                         {("C-20261020-ab-c01", "exact", ""), ("C-20261020-ab-c02", "exact", ""), ("C-20261020-ab-c03", "exact", "")})
+        answer = self.answer("searched", "--name", "Pokuszny")
+        rows = answer["sections"]["Searches"]
+        self.assertEqual({r["id"]: r["reopened"] for r in rows if r["result"] == "negative"},
+                         {"C-20261020-ab-c02": "yes", "C-20261020-ab-c03": "yes"})
+        self.assertTrue(all(r["match"] == "phonetic" for r in rows))
+        readings = answer["sections"]["Other readings of the initial (suggestions – search them, never link by them)"]
+        self.assertEqual([r["reading"] for r in readings], ["Šokuszny", "Řokuszny"])
+        self.assertIn("2 of them reopened", " ".join(answer["completeness"]))
+
+    def test_search_with_variants(self):
+        found = {r["id"] for r in self.answer("search", "Jan")["sections"]["Found"]}
+        self.assertNotIn(REC, found)                                     # the record says Joannes
+        answer = self.answer("search", "--variants", "Jan")
+        self.assertIn(REC, {r["id"] for r in answer["sections"]["Found"]})
+        self.assertIn({"for": "Jan", "form": "Joannes", "level": "given", "in_names": 1}, answer["sections"]["Forms of the name"])
+        names = {r[0] for r in self.db().execute("SELECT word FROM name_key WHERE source = 'participant' AND level = 'given'")}
+        self.assertLessEqual({"Josephus", "Joannes"}, names)
+
+    def test_frontier(self):
+        sections = self.answer("frontier")["sections"]                    # map.root of repo.yaml
+        weak = sections["Weak links"]
+        self.assertEqual([(r["id"], r["child"], r["behind"]) for r in weak], [(JOSEF, KAREL, 3)])   # Josef, Matěj, Anna
+        missing = {r["id"]: r["missing"] for r in sections["Missing parents"]}
+        self.assertEqual(missing[MATEJ], "father and mother")
+        self.assertEqual(missing[KAREL], "mother")
+        self.assertIn("unknown in RL-20261020-ab-f07", missing["P-20261020-ab-a01"])
+        self.assertEqual({(r["kind"], r["id"]) for r in sections["Open conflicts and questions"]},
+                         {("conflict", "X-20261020-ab-x01"), ("question", "Q-20261020-ab-q01")})
+        self.assertEqual(sections["Second readings"], [])
+        self.assertEqual(self.answer("frontier", KAREL)["sections"]["Weak links"][0]["child"], KAREL)
+        self.assertEqual(len(self.answer("frontier", "--limit", "1")["sections"]["Missing parents"]), 1)
+
+    def test_frontier_second_readings(self):
+        """A record read once under links: its second reading settles everyone behind them."""
+        def read_once(data):
+            data["reading"] = {k: v for k, v in data["reading"].items() if k != "confirmed"} | {"status": "read-once"}
+        self.edit(REC, read_once)
+        reads = self.answer("frontier")["sections"]["Second readings"]
+        self.assertEqual([r["id"] for r in reads], [REC])
+        self.assertIn("RL-20261020-ab-f01", reads[0]["links"])
+        self.assertGreaterEqual(reads[0]["behind"], 1)
+
     def test_todo_and_ancestors(self):
         todo = self.answer("todo")["sections"]
         self.assertEqual([t["id"] for t in todo["Human tasks"]], ["S-20261020-ab-s01"])
@@ -229,18 +276,18 @@ class Research(QueryCase):
         self.assertEqual([(r["gen"], r["id"]) for r in rows], [(1, LUCIE), (2, KAREL)])
 
     def test_rows_carry_id_and_path(self):
-        for args in (("person", KAREL), ("ancestors", NELA), ("links", JOSEF), ("search", "Vzorkov"),
-                     ("searched", "--name", "Pokusný"), ("todo",)):
+        for args in (("person", KAREL), ("ancestors", NELA), ("frontier",), ("links", JOSEF), ("search", "Vzorkov"),
+                     ("search", "--variants", "Jan"), ("searched", "--name", "Pokusný"), ("todo",)):
             for title, rows in self.answer(*args)["sections"].items():
                 for row in rows:
-                    if title in ("Names", "Merged IDs"):
+                    if title in ("Names", "Merged IDs", "Forms of the name") or title.startswith("Other readings"):
                         continue
                     key = "from_id" if "from_id" in row else "id"
                     self.assertTrue(row.get(key) and "path" in row, f"{args} {title}: {row}")
 
     def test_markdown_path_holds_the_id(self):
         """Markdown shows the file instead of a separate ID column; every ID of --json is still there."""
-        cases = (("person", JOSEF), ("ancestors", NELA), ("links", JOSEF), ("search", "Vzorkov"),
+        cases = (("person", JOSEF), ("ancestors", NELA), ("frontier",), ("links", JOSEF), ("search", "Vzorkov"),
                  ("searched", "--name", "Pokusný"), ("todo",))
         for args in cases:
             code, out = self.run_query(*args)

@@ -31,6 +31,21 @@ dozens of files.
   the end; `--selfcheck`.
   Its index `views/proavus.db` is a local cache rebuilt by itself when a
   file changes, never in git (ADR 0069).
+- `query.py frontier [ID]`: where the line is weakest and what to do next –
+  links weaker than probable, records read once that links rest on (a
+  second reading), persons on the line without both parents with the
+  searches under their surname, open conflicts and questions; each sorted
+  by the number of known ancestors behind it. Default: `map.root`.
+- Name variants (`tools/proavuslib/names.py`): four levels – `exact`
+  (also a woman's surname), `spelling` (Czech–German: Novák = Nowak =
+  Nowack), `given` (one given name in Czech, German and Latin, from the new
+  `regions/cz/names.yaml`), `phonetic` (Daitch–Mokotoff, surnames only).
+  `search --variants` finds the other forms in the repository;
+  `searched` matches searches under any form, says how (`match`) and which
+  negatives a form reopens because it was not among their names (rule 6);
+  the misread initials P / Š / Ř / R come only as suggestions to search.
+  `names.yaml` is copied into family repositories with the other region
+  files (CC0 1.0).
 
 ## 0.8.0 – 2026-10-25
 

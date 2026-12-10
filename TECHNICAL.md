@@ -183,7 +183,7 @@ source:
 | Data schema v0 | [schema/](schema/README.md) |
 | Validator | `uv run tools/validate.py <family-repo>` |
 | Family map | `uv run tools/build_views.py <family-repo>` → `views/mapa.html` |
-| Questions about the data | `uv run tools/query.py --repo <family-repo> person <P-ID>` – also `ancestors`, `links`, `search`, `searched`, `todo`, read-only `sql`, `--json`; local index `views/proavus.db`, rebuilt by itself (ADR 0069) |
+| Questions about the data | `uv run tools/query.py --repo <family-repo> person <P-ID>` – also `ancestors`, `frontier`, `links`, `search [--variants]`, `searched`, `todo`, read-only `sql`, `--json`; local index `views/proavus.db`, rebuilt by itself; name variants from `regions/*/names.yaml` (ADR 0069) |
 | Bringing older research in | [docs/import.md](docs/import.md) – `uv run tools/bulk_import.py plan.yaml --dry-run`, example in [examples/import/](examples/import/) |
 | Archive images | `uv run tools/archive_fetch.py list <book URL>` or `--source <SO-ID> --repo <family-repo>` (ARON; Acta Publica and Matricula: links only, ADR 0041; the source's access respected, ADR 0065) |
 | Merging duplicate assertions | `uv run tools/merge_assertions.py plan <family-repo> [A-ID …]`, then `apply` with the IDs (ADR 0063) |

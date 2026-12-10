@@ -10,7 +10,8 @@ general – never names of a real family.
 - **`P` / `Š` / `Ř` / `R`**: in kurrent and in Czech hands of the 19th century
   these capitals look alike (an `Ř` or `Š` written with a small hook or
   none, an open `P`). A surname read as `P…` may be `Ř…` or `Š…` – search all
-  variants (also in indexes, sorted by the wrong letter).
+  variants (also in indexes, sorted by the wrong letter). `query.py searched`
+  lists these readings from [`names.yaml`](names.yaml) as suggestions.
 - **Age column** in death registers: separate columns or a heading with
   years / months / days; a value above 30 is always years, small numbers
   need the heading.

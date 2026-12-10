@@ -76,7 +76,7 @@ proavus/
 ├── schema/                             DATOVÝ MODEL: JSON Schema pro záhlaví souborů (kap. 5) [v0]
 │   └── vocab/                          slovníky hodnot
 ├── regions/                            REGIONÁLNÍ BALÍČKY (rozšiřuje komunita)
-│   ├── cz/       schema-ext.yaml [v0] · pitfalls.md [v0] · portals.yaml [v0] · law.md · glossary.md · scripts.md
+│   ├── cz/       schema-ext.yaml [v0] · pitfalls.md [v0] · portals.yaml [v0] · names.yaml · law.md · glossary.md · scripts.md
 │   ├── at/       schema-ext.yaml · pitfalls.md · portals.yaml [v0] (Vídeň a rakouské země, ADR 0050)
 │   └── _template/
 ├── tools/                              Python přes `uv run` (ADR 0011, 0021); family_repo.py: init, .proavus, START-HERE, kontrola soukromí [v0]

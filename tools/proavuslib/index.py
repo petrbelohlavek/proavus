@@ -24,11 +24,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import edtf, ids
+from . import names as namelib
 from .model import (
     BIRTH_FACTS, DEATH_FACTS, OWN_PARENT_SUBTYPES, Entity, Model, task_items,
 )
 
-INDEX_SCHEMA = 1                   # raise when the tables change: the fingerprint then differs
+INDEX_SCHEMA = 2                   # raise when the tables change: the fingerprint then differs
 INDEX_PATH = Path("views") / "proavus.db"
 PROJECTION = "full"                # everything the clone holds; no shared projection (ADR 0069)
 JSON = "json"                      # a field kept only in entity.header_json
@@ -169,6 +170,8 @@ CREATE TABLE conflict_about(conflict_id TEXT NOT NULL, ref_id TEXT);
 CREATE TABLE session(id TEXT PRIMARY KEY, date TEXT, by TEXT, next_step TEXT);
 CREATE TABLE task(session_id TEXT NOT NULL, n INTEGER, task TEXT, status TEXT, for_member TEXT, by TEXT, on_date TEXT,
                   question_id TEXT, conflict_id TEXT, inquiry_id TEXT, note TEXT, is_open INTEGER NOT NULL);
+CREATE TABLE name_key(entity_id TEXT NOT NULL, source TEXT NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL,
+                      level TEXT NOT NULL, key TEXT NOT NULL);
 CREATE TABLE inquiry(id TEXT PRIMARY KEY, addressee TEXT, subject TEXT, status TEXT, sent TEXT, acknowledged TEXT,
                      answered TEXT, by TEXT, waiting INTEGER NOT NULL);
 CREATE INDEX ref_to ON ref(to_id);
@@ -176,6 +179,7 @@ CREATE INDEX ref_target ON ref(target_id);
 CREATE INDEX fact_subject ON fact(subject_id);
 CREATE INDEX party_person ON party(person_id);
 CREATE INDEX party_rel ON party(rel_id);
+CREATE INDEX name_key_key ON name_key(level, key);
 """
 
 
@@ -275,10 +279,21 @@ class Builder:
         self.c = conn
         self.lang = lang
         self.living_places = living_places
+        self.names = namelib.load(model.framework_root, model.config.get("regions"))
 
     def put(self, table: str, row: dict) -> None:
         cols = ", ".join(row)
         self.c.execute(f"INSERT INTO {table}({cols}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+
+    def name_keys(self, entity_id: str, source: str, name) -> None:
+        """What each word of a written name is matched by: exact, spelling, given, phonetic (names.py)."""
+        if not isinstance(name, str) or not name.strip():
+            return
+        for word in namelib.WORD.findall(name):              # as written; keys() folds
+            for level, keys in self.names.keys(word).items():
+                for key in sorted(keys):
+                    self.put("name_key", {"entity_id": entity_id, "source": source, "name": name, "word": word,
+                                          "level": level, "key": key})
 
     # labels, as the map shows them
     def place_label(self, place_id, as_written="") -> str:
@@ -372,6 +387,7 @@ class Builder:
         for n in _dicts(d.get("names")):
             self.put("person_name", {"person_id": pid, "value": _s(n.get("value")), "name_type": _s(n.get("name_type")),
                                      "lang": _s(n.get("lang")), "preferred": 1 if n.get("preferred") else 0})
+            self.name_keys(pid, "person", n.get("value"))
 
     def chosen(self) -> set[str]:
         if not hasattr(self, "_chosen"):
@@ -469,6 +485,7 @@ class Builder:
         for p in _dicts(d.get("participants")):
             self.put("participant", {"record_id": e.id, "key": _s(p.get("key")), "role": _s(p.get("role")),
                                      "name_as_written": _s(p.get("name_as_written")), "sex": _s(p.get("sex"))})
+            self.name_keys(e.id, "participant", p.get("name_as_written"))
 
     def _source(self, e: Entity) -> None:
         d = e.data
@@ -492,6 +509,7 @@ class Builder:
                               "index_covers": _s(d.get("index_covers"))})
         for name in d.get("names") or []:
             self.put("coverage_name", {"coverage_id": e.id, "name": _s(name)})
+            self.name_keys(e.id, "coverage", name)
         for n, r in enumerate(_dicts(d.get("ranges"))):
             lo, hi = _years(r.get("dates"))
             self.put("coverage_range", {"coverage_id": e.id, "n": n, "volume": _s(r.get("volume")), "part": _s(r.get("part")),
