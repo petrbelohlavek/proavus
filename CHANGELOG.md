@@ -8,7 +8,7 @@ Every version has a git tag `vX.Y.Z` and a GitHub release, older ones
 added on 2026-10-21. `v0.1.0` and `v0.2.1` mark versions that were not
 released on `stable` (their changes are in 0.2.0 and 0.3.0).
 
-## 0.9.0 – unreleased
+## 0.9.0 – 2026-12-10
 
 The query layer (ADR 0069): agents ask named questions instead of reading
 dozens of files.
@@ -56,6 +56,11 @@ dozens of files.
   with the researcher (`by` stays the researcher); no migration.
 - Validator: one warning lists the facts with `place_as_written` but no
   `place` – a question about the place does not find them.
+- Unchanged: the output of the validator and the map for the same data
+  (beyond the new warning), the pre-commit validation and the identity gate.
+
+All new fields are optional – no migration. The index `views/proavus.db`
+builds itself on the first question.
 
 ## 0.8.0 – 2026-10-25
 
