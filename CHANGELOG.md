@@ -26,7 +26,9 @@ dozens of files.
   once, the weakest link of the line), `links` (headers and text, merged
   IDs too), `search` (full text), `searched` (what was searched, how, with
   what result), `todo`, read-only `sql`; Markdown or `--json`, every row
-  with its ID and file, lines on completeness at the end; `--selfcheck`.
+  with its ID and file (in Markdown the ID only in the file name – a
+  separate ID column cost 10–25 % of the tokens), lines on completeness at
+  the end; `--selfcheck`.
   Its index `views/proavus.db` is a local cache rebuilt by itself when a
   file changes, never in git (ADR 0069).
 

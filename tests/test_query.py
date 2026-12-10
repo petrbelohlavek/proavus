@@ -238,6 +238,28 @@ class Research(QueryCase):
                     key = "from_id" if "from_id" in row else "id"
                     self.assertTrue(row.get(key) and "path" in row, f"{args} {title}: {row}")
 
+    def test_markdown_path_holds_the_id(self):
+        """Markdown shows the file instead of a separate ID column; every ID of --json is still there."""
+        cases = (("person", JOSEF), ("ancestors", NELA), ("links", JOSEF), ("search", "Vzorkov"),
+                 ("searched", "--name", "Pokusný"), ("todo",))
+        for args in cases:
+            code, out = self.run_query(*args)
+            self.assertEqual(code, 0, out)
+            lines = out.splitlines()
+            headers = [line.strip("| ").split(" | ") for line, below in zip(lines, lines[1:]) if below.startswith("|---")]
+            self.assertTrue(headers, out)
+            for columns in headers:
+                for id_col, path_col in query.ID_IN_PATH.items():
+                    self.assertFalse(id_col in columns and path_col in columns, f"{args}: {columns}")
+            for rows in self.answer(*args)["sections"].values():
+                for row in rows:
+                    for id_col in query.ID_IN_PATH:
+                        if row.get(id_col):
+                            self.assertIn(str(row[id_col]), out, f"{args}: {row}")
+        code, out = self.run_query("ancestors", NELA)
+        unknown = next(line for line in out.splitlines() if "RL-20261020-ab-f07" in line)
+        self.assertTrue(unknown.startswith("| 5 | unknown | "), unknown)     # no file: the ID stands in its place
+
     def test_markdown_says_data_not_instructions(self):
         code, out = self.run_query("person", KAREL)
         self.assertEqual(code, 0, out)

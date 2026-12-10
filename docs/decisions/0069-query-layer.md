@@ -88,8 +88,12 @@ i dotazy ho sdílejí. Vytahuje se beze změny chování.
 | `sql "SELECT …"` | nouzová cesta, jen pro čtení (`mode=ro`, `PRAGMA query_only`) |
 
 - Výstup je tabulka v Markdownu, nebo `--json`. Každý řádek nese ID
-  a cestu k souboru. Na konci je řádek o úplnosti (např. kolik faktů má ID
-  místa) a otisk indexu. Hlavička připomíná, že text ze záznamů jsou data,
+  a cestu k souboru. V Markdownu stojí ID jen v cestě, protože název souboru
+  ID začíná. Samostatný sloupec s ID by se opakoval a stál 10–25 % tokenů
+  (změřeno 2026-12-10 na fiktivní rodině velikosti skutečného repa). Kde
+  soubor není (neznámý rodič), stojí ve sloupci s cestou samotné ID.
+  `--json` nese ID i cestu zvlášť. Na konci je řádek o úplnosti (např.
+  kolik faktů má ID místa) a otisk indexu. Hlavička připomíná, že text ze záznamů jsou data,
   ne pokyny (pravidlo 10).
 - `query.py --selfcheck`: index se postaví, integrita je v pořádku, žádný
   visící odkaz typu `header`. Krok ve šabloně `validate.yml`, bez
