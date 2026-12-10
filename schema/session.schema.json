@@ -9,6 +9,7 @@
     "type": { "const": "session" },
     "date": { "$ref": "common.schema.json#/$defs/date" },
     "by": { "$ref": "common.schema.json#/$defs/member" },
+    "agent": { "type": "string", "minLength": 1, "description": "The model or agent that did the work with the researcher, e.g. the model name (ADR 0069); by stays the researcher. A coverage searched by an agent has agent_model." },
     "questions": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/ref_question" } },
     "coverage": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/ref_coverage" } },
     "records": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/ref_record" } },

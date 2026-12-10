@@ -29,7 +29,7 @@ from .model import (
     BIRTH_FACTS, DEATH_FACTS, OWN_PARENT_SUBTYPES, Entity, Model, task_items,
 )
 
-INDEX_SCHEMA = 2                   # raise when the tables change: the fingerprint then differs
+INDEX_SCHEMA = 3                   # raise when the tables change: the fingerprint then differs
 INDEX_PATH = Path("views") / "proavus.db"
 PROJECTION = "full"                # everything the clone holds; no shared projection (ADR 0069)
 JSON = "json"                      # a field kept only in entity.header_json
@@ -97,7 +97,8 @@ FIELDS: dict[str, dict[str, str]] = {
         "citations": "citation", "assertions": "relationship.read_once", "confirmed": JSON,
     },
     "session": {
-        "date": "session.date", "by": "session.by", "next_step": "session.next_step", "human_tasks": "task",
+        "date": "session.date", "by": "session.by", "agent": "session.agent", "next_step": "session.next_step",
+        "human_tasks": "task",
         "questions": JSON, "coverage": JSON, "records": JSON, "inquiries": JSON, "result": JSON,
     },
     "source": {
@@ -167,7 +168,7 @@ CREATE TABLE question_lead(question_id TEXT NOT NULL, n INTEGER, where_text TEXT
                            status TEXT, source_id TEXT, record_id TEXT, url TEXT);
 CREATE TABLE conflict(id TEXT PRIMARY KEY, status TEXT, decides TEXT);
 CREATE TABLE conflict_about(conflict_id TEXT NOT NULL, ref_id TEXT);
-CREATE TABLE session(id TEXT PRIMARY KEY, date TEXT, by TEXT, next_step TEXT);
+CREATE TABLE session(id TEXT PRIMARY KEY, date TEXT, by TEXT, agent TEXT, next_step TEXT);
 CREATE TABLE task(session_id TEXT NOT NULL, n INTEGER, task TEXT, status TEXT, for_member TEXT, by TEXT, on_date TEXT,
                   question_id TEXT, conflict_id TEXT, inquiry_id TEXT, note TEXT, is_open INTEGER NOT NULL);
 CREATE TABLE name_key(entity_id TEXT NOT NULL, source TEXT NOT NULL, name TEXT NOT NULL, word TEXT NOT NULL,
@@ -545,7 +546,8 @@ class Builder:
 
     def _session(self, e: Entity) -> None:
         d = e.data
-        self.put("session", {"id": e.id, "date": _s(d.get("date")), "by": _s(d.get("by")), "next_step": _s(d.get("next_step"))})
+        self.put("session", {"id": e.id, "date": _s(d.get("date")), "by": _s(d.get("by")), "agent": _s(d.get("agent")),
+                             "next_step": _s(d.get("next_step"))})
 
     def tasks(self) -> None:
         """Human tasks of all sessions; is_open as START-HERE and the map count them (ADR 0037, 0047)."""

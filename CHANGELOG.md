@@ -46,6 +46,16 @@ dozens of files.
   the misread initials P / Š / Ř / R come only as suggestions to search.
   `names.yaml` is copied into family repositories with the other region
   files (CC0 1.0).
+- Family template: `validate.yml` runs `query.py --selfcheck` after the
+  validator (the index builds and holds together; it stays on the runner,
+  no artifact). `.gitignore` ignores `*.db*` – the index and its journals,
+  wherever a copy lands. `/proavus:upgrade` brings both: it now adds the
+  template's ignore patterns a repository lacks, at the end, and keeps the
+  family's own lines.
+- Schema: optional `session.agent` – the model or agent that did the work
+  with the researcher (`by` stays the researcher); no migration.
+- Validator: one warning lists the facts with `place_as_written` but no
+  `place` – a question about the place does not find them.
 
 ## 0.8.0 – 2026-10-25
 

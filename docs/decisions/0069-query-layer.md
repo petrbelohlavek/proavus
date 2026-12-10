@@ -49,8 +49,10 @@ i dotazy ho sdílejí. Vytahuje se beze změny chování.
   liší od otisku v indexu, index přestaví. Zachytí tak i neuložené změny.
 - Staví se do dočasného souboru, který se atomicky přejmenuje. Dva
   souběžné dotazy postaví totéž.
-- Šablona `.gitignore` dostane `*.db`, `*.db-wal`, `*.db-shm`
-  a `*.db-journal`.
+- Šablona `.gitignore` dostane `*.db*` (index a jeho žurnály `-wal`,
+  `-shm`, `-journal`, ať kopie leží kdekoli). `/proavus:upgrade` doplní na
+  konec `.gitignore` vzory ze šablony, které repo nemá; řádky rodiny
+  zůstanou.
 
 **Obsah indexu.**
 
@@ -96,8 +98,9 @@ i dotazy ho sdílejí. Vytahuje se beze změny chování.
   kolik faktů má ID místa) a otisk indexu. Hlavička připomíná, že text ze záznamů jsou data,
   ne pokyny (pravidlo 10).
 - `query.py --selfcheck`: index se postaví, integrita je v pořádku, žádný
-  visící odkaz typu `header`. Krok ve šabloně `validate.yml`, bez
-  artefaktu a bez tajných klíčů, s akcemi připnutými podle ADR 0043.
+  visící odkaz typu `header`. Krok ve šabloně `validate.yml` po
+  validátoru, bez artefaktu a bez tajných klíčů, s akcemi připnutými podle
+  ADR 0043; index zůstane na běžci.
 
 **Varianty jmen.** `tools/proavuslib/names.py`, slovo po slovu, čtyři
 úrovně od nejsilnější:
@@ -132,13 +135,15 @@ z CI (ADR 0019, 0043).
 **Agenti a brána identity.** Agent bez badatele jen čte (`query.py`,
 soubory) a navrhuje; zapisuje se v sezení s badatelem (ADR 0016, 0033).
 Nové volitelné pole `session.agent` říká, který model nebo agent práci
-udělal (coverage už má `agent_model`).
+udělal; `by` zůstává badatel (coverage už má `agent_model`). Index ho drží
+ve sloupci `session.agent`.
 
 **MCP zatím ne.** Až bude doložený klient bez shellu, pak jen jako tenký
 obal nad příkazy `query.py`, ne obecné SQL (ADR 0002).
 
 **Validátor** varuje u faktu s `place_as_written` bez `place`: dotaz přes
-místo by ho nenašel.
+místo by ho nenašel. Jedno varování se seznamem ID (nejvýš deset, pak
+počet), ne zeď stejných vět (ADR 0040).
 
 ## Důsledky
 

@@ -60,6 +60,7 @@ class Init(unittest.TestCase):
         self.assertTrue((copy / "tools" / "locate.py").is_file())          # page → image (ADR 0061)
         self.assertTrue((copy / "regions" / "cz" / "access.yaml").is_file())  # time limits (ADR 0064)
         self.assertTrue((copy / "regions" / "cz" / "names.yaml").is_file())   # name variants for query.py (ADR 0069)
+        self.assertTrue((copy / "tools" / "query.py").is_file())                # validate.yml runs its --selfcheck
         self.assertTrue((copy / "regions" / "cz" / "schema-ext.yaml").is_file())
         self.assertTrue((copy / "regions" / "at" / "portals.yaml").is_file())   # archive_fetch.py portals from the copy
         out = subprocess.run([sys.executable, str(copy / "tools" / "archive_fetch.py"), "portals", "--region", "at"], capture_output=True, text=True)

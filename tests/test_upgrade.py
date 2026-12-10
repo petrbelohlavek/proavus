@@ -168,7 +168,7 @@ class Upgrade(OldRepoCase):
         self.assertIn(f'schema_version: "{current}"', text)
         self.assertIn(f"map:\n  root: {NELA}\n  lang: cs\n", text)
         self.assertIn("# family comment, must stay", text)
-        self.assertEqual(sorted(result.changed), sorted([".proavus/", RECORD, SESSION, "CLAUDE.md", "AGENTS.md", ".github/workflows/validate.yml", ".githooks/pre-commit", "repo.yaml"]))
+        self.assertEqual(sorted(result.changed), sorted([".proavus/", RECORD, SESSION, "CLAUDE.md", "AGENTS.md", ".github/workflows/validate.yml", ".githooks/pre-commit", ".gitignore", "repo.yaml"]))
 
     def test_framework_files_refreshed_family_files_kept(self):
         family_repo.upgrade(self.repo, NELA, "cs")
@@ -181,6 +181,16 @@ class Upgrade(OldRepoCase):
         self.assertEqual(self.path(".github/workflows/validate.yml").read_bytes(), (TEMPLATE / ".github/workflows/validate.yml").read_bytes())
         self.assertEqual(self.path("README.md").read_text(), "# Our family\n")
         self.assertEqual(self.path(".githooks/pre-commit").read_bytes(), (TEMPLATE / ".githooks/pre-commit").read_bytes())
+
+    def test_gitignore_gets_missing_patterns_only(self):
+        """The family's .gitignore keeps its own lines; an upgrade adds what the template has and it lacks."""
+        self.path(".gitignore").write_text("# ours\nscans-in-progress/\nviews/\n", encoding="utf-8")
+        family_repo.upgrade(self.repo, NELA, "cs")
+        lines = self.path(".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines[:3], ["# ours", "scans-in-progress/", "views/"])
+        self.assertIn("*.db*", lines)                          # the query index and its journals (ADR 0069)
+        self.assertEqual(lines.count("views/"), 1)
+        self.assertEqual(family_repo.add_ignore_patterns(self.repo), [])
 
     def test_upgrade_switches_the_hook_on(self):
         """A clone gets core.hooksPath from /proavus:upgrade (ADR 0049)."""

@@ -13,7 +13,8 @@ are what protect the data.
 ## 1. Session record
 
 Write `sessions/<YYYY>/<S-ID>.md` (new ID with
-`uv run .proavus/tools/new_id.py session <abbr>`): date, researcher, the
+`uv run .proavus/tools/new_id.py session <abbr>`): date, researcher (`by`),
+`agent: <your model>` for the agent that did the work with them, the
 questions, coverage and records of this session, the result in one or two
 sentences, **the next step**, `inquiries` sent or answered, and human
 tasks with exact addresses as `{task, status: open, for: <abbr>, question:

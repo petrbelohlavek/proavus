@@ -435,6 +435,7 @@ BLOCK = re.compile(r"<!-- proavus:begin -->.*?<!-- proavus:end -->", re.S)
 BLOCK_FILES = ["CLAUDE.md", "AGENTS.md"]
 WORKFLOW = Path(".github") / "workflows" / "validate.yml"
 HOOK = Path(".githooks") / "pre-commit"   # validation before every commit (ADR 0049)
+GITIGNORE = Path(".gitignore")            # the family's file: an upgrade only adds missing patterns
 MAP_SINCE = (0, 2, 0)  # map.root and map.lang exist since 0.2.0 (ADR 0027)
 MAP_LANGS = ("en", "cs")
 
@@ -709,7 +710,23 @@ def refresh_framework_files(repo: Path) -> tuple[list[str], list[str]]:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, dest)
         changed.append(HOOK.as_posix())
+    if add_ignore_patterns(repo):
+        changed.append(GITIGNORE.as_posix())
     return changed, warnings
+
+
+def add_ignore_patterns(repo: Path) -> list[str]:
+    """Patterns of the template's .gitignore the repository lacks, appended – none removed or reordered."""
+    wanted = [line.strip() for line in (TEMPLATE / GITIGNORE).read_text(encoding="utf-8").splitlines()]
+    path = repo / GITIGNORE
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    have = {line.strip() for line in text.splitlines()}
+    missing = [p for p in wanted if p and not p.startswith("#") and p not in have]
+    if missing:
+        head = "" if not text else ("\n" if text.endswith("\n") else "\n\n")
+        path.write_text(text + head + "# Added by /proavus:upgrade – local to each computer, never in git\n"
+                        + "".join(p + "\n" for p in missing), encoding="utf-8")
+    return missing
 
 
 def upgrade(repo: Path, map_root: str | None = None, map_lang: str | None = None) -> UpgradeResult:

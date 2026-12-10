@@ -10,7 +10,8 @@ Answer in the user's language, in plain words. The upgrade changes only the
 framework's files in the family repository (ADR 0009): `.proavus/`, the
 `<!-- proavus:begin/end -->` blocks in `CLAUDE.md` and `AGENTS.md`,
 `.github/workflows/validate.yml`, `.githooks/pre-commit` (and
-`core.hooksPath` of this clone), `schema_version` (and, with the user's
+`core.hooksPath` of this clone), missing patterns at the end of `.gitignore`
+(the family's lines stay), `schema_version` (and, with the user's
 answers, `map`) in `repo.yaml` – plus the data only if a migration is needed.
 The family's own text and data are never touched otherwise.
 
@@ -96,8 +97,9 @@ changed, refreshes the blocks and the workflow, sets `schema_version` and
 ## 6. Save
 
 1. `git status --short` – only `.proavus/`, `CLAUDE.md`, `AGENTS.md`,
-   `.github/workflows/validate.yml`, `.githooks/pre-commit`, `repo.yaml` and
-   – after a migration – the migrated data files may have changed. Anything else: ask.
+   `.github/workflows/validate.yml`, `.githooks/pre-commit`, `.gitignore`,
+   `repo.yaml` and – after a migration – the migrated data files may have
+   changed. Anything else: ask.
 2. `git add -A` and `uv run "${CLAUDE_PLUGIN_ROOT}/tools/family_repo.py"
    hooks .` (the upgrade switches on the check before every commit; this
    also marks the hook executable in git). Then commit with the line the

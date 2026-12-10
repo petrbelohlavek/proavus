@@ -17,3 +17,5 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       - run: uv run .proavus/tools/validate.py .
+      # the query index builds and holds together; it stays on the runner, no artifact (ADR 0069)
+      - run: uv run .proavus/tools/query.py --repo . --selfcheck

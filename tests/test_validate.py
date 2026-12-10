@@ -475,7 +475,41 @@ class Coverage(FamilyRepoCase):
         self.assertWarning(self.validate(), "no records listed")
 
 
+class PlacesAsWritten(FamilyRepoCase):
+    """A fact with its place only as text is not found by a question about the place (ADR 0069)."""
+
+    def test_one_warning_for_all(self):
+        self.edit("A-20261020-ab-b02", lambda d: d.update(place_as_written="Vzorkov N. 12"))
+        self.edit("A-20261020-ab-d01", lambda d: d.update(place_as_written="Vzorkov"))
+        report = self.validate()
+        self.assertClean(report)
+        hits = [w for w in report.warnings if "place only as written" in w]
+        self.assertEqual(len(hits), 1, report.warnings)
+        self.assertIn("assertions/: 2 facts with the place only as written (A-20261020-ab-b02, A-20261020-ab-d01)", hits[0])
+
+    def test_place_id_next_to_the_text_is_enough(self):
+        self.edit("A-20261020-ab-b01", lambda d: d.update(place_as_written="Vzorkov"))     # has place: PL-…
+        self.assertNotIn("place only as written", "\n".join(self.validate().warnings))
+
+    def test_long_list_is_cut(self):
+        for n in range(12):
+            self.add(f"assertions/A-20261020-ab-z{n:02d}.md", {
+                "id": f"A-20261020-ab-z{n:02d}", "type": "assertion", "kind": "fact", "subject": "P-20261020-ab-j01",
+                "fact_type": "residence", "date": f"{1880 + n}", "place_as_written": "Vzorkov",
+                "citations": [{"source": SRC, "detail": "fictional"}], "confidence": "possible"})
+        hit = next(w for w in self.validate().warnings if "place only as written" in w)
+        self.assertIn("12 facts", hit)
+        self.assertIn("A-20261020-ab-z09 and 2 more", hit)
+
+
 class Sessions(FamilyRepoCase):
+    def test_agent_of_a_session(self):
+        """session.agent: the model that did the work with the researcher (ADR 0069)."""
+        self.edit("S-20261020-ab-s01", lambda d: d.update(agent="claude-opus-5-5"))
+        self.assertClean(self.validate())
+        self.edit("S-20261020-ab-s01", lambda d: d.update(agent=""))
+        self.assertError(self.validate(), "agent")
+
     def test_session_in_wrong_year(self):
         self.edit("S-20261020-ab-s01", lambda d: d.update(date="2025-12-31"))
         self.assertError(self.validate(), "belongs in sessions/2025/")

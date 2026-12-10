@@ -268,6 +268,11 @@ class Research(QueryCase):
         self.assertIn("RL-20261020-ab-f01", reads[0]["links"])
         self.assertGreaterEqual(reads[0]["behind"], 1)
 
+    def test_session_agent_in_the_index(self):
+        self.edit("S-20261020-ab-s01", lambda d: d.update(agent="claude-opus-5-5"))
+        self.answer("todo")                                               # rebuilds the index
+        self.assertEqual(self.db().execute("SELECT by, agent FROM session").fetchall(), [("ab", "claude-opus-5-5")])
+
     def test_todo_and_ancestors(self):
         todo = self.answer("todo")["sections"]
         self.assertEqual([t["id"] for t in todo["Human tasks"]], ["S-20261020-ab-s01"])

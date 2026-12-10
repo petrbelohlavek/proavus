@@ -1,6 +1,8 @@
 # Generated on each computer, never saved in git (Proavus ADR 0019)
 START-HERE.md
 views/
+# the query index views/proavus.db and its journals, wherever a copy lands (ADR 0069)
+*.db*
 *.sqlite
 *.sqlite3
 __pycache__/

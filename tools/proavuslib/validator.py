@@ -45,6 +45,7 @@ class RepoValidator(Model):
         self._check_references()
         self._check_records()
         self._check_assertions()
+        self._check_places_as_written()
         self._check_relationships()
         self._check_identity_gate()
         self._check_living()
@@ -174,6 +175,17 @@ class RepoValidator(Model):
             if a.type == "assertion" and a.data.get("kind") == "identity" and isinstance(part, dict):
                 if not self._participant_exists(part.get("record", ""), part.get("key", "")):
                     self.report.error(a.path, f"identity: participant {part.get('key')} not found in {part.get('record')}")
+
+    def _check_places_as_written(self) -> None:
+        """A fact with its place only as written is not found by a question about the place (ADR 0069)."""
+        loose = sorted(a.id for a in self.of_type("assertion") if a.data.get("kind") == "fact"
+                       and str(a.data.get("place_as_written") or "").strip() and not a.data.get("place"))
+        if loose:
+            # One warning for all of them (ADR 0040): a list, not a wall of the same sentence.
+            shown = ", ".join(loose[:10]) + (f" and {len(loose) - 10} more" if len(loose) > 10 else "")
+            self.report.warn("assertions/", f"{len(loose)} fact{'s' if len(loose) > 1 else ''} with the place only as written "
+                             f"({shown}) – a question about the place does not find {'them' if len(loose) > 1 else 'it'}; "
+                             "add place: <PL-ID> next to place_as_written (a new place file if the place has none)")
 
     # -------------------------------------------------------- relationships
     def _check_relationships(self) -> None:

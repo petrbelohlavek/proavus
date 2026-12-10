@@ -53,6 +53,14 @@ class Workflows(unittest.TestCase):
                     if step.get("uses", "").startswith("actions/checkout@"):
                         self.assertIs(step.get("with", {}).get("persist-credentials"), False, path.name)
 
+    def test_family_repo_checks_its_query_index(self):
+        """validate.yml builds the index and checks it, with the copy of query.py in .proavus (ADR 0069)."""
+        steps = yaml.safe_load((ROOT / "templates" / "family" / ".github" / "workflows" / "validate.yml").read_text(
+            encoding="utf-8"))["jobs"]["validate"]["steps"]
+        runs = [s["run"] for s in steps if "run" in s]
+        self.assertEqual(runs, ["uv run .proavus/tools/validate.py .", "uv run .proavus/tools/query.py --repo . --selfcheck"])
+        self.assertFalse(any("upload-artifact" in str(s.get("uses", "")) for s in steps))
+
     def test_dependabot_watches_actions(self):
         data = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
         ecosystems = {u["package-ecosystem"]: u for u in data["updates"]}
