@@ -374,7 +374,7 @@ text v `method/` pak vysvětluje proč.
 | Spory o čtení | dvě různá čtení | `conflicts/`, druhé čtení, jinak „nevyřešeno“ |
 | Paměť mezi sezeními | ztráta kontextu | stav jen v souborech |
 | Nástup člena | složitá instalace | `/setup` + 1 strana návodu (ADR 0011) |
-| Jiný model než Claude | odlišné chování | `AGENTS.md`, stejná pravidla; plugin je jen pohodlí |
+| Jiný model než Claude | odlišné chování | `AGENTS.md`, stejná pravidla; plugin je jen pohodlí; Codex plugin nainstaluje také ([ADR 0070](decisions/0070-codex.md)), evaly s ním zatím neproběhly |
 | Více větví rodiny | různé zájmy | `lines.yaml`; samostatné repo jen při potřebě soukromí mezi větvemi |
 | Data rodiny ve veřejném repu | fork je veřejný, zveřejnění nevratné | povinné soukromé repo přes `/init`; pojistky v kap. 2.2 |
 | Smíchání vývoje a výzkumu | data rodiny ve frameworku | oddělené session, oprávnění jedním směrem, kontrola jmen (ADR 0026) |

@@ -6,6 +6,13 @@ disable-model-invocation: true
 
 # End a research session
 
+> **Codex and other agents:** where a path below shows the variable
+> `CLAUDE_PLUGIN_ROOT` instead of a folder, put in the absolute path of the
+> Proavus folder – the one that contains `skills/` with this file. Commands
+> written `/proavus:<name>` are the skills `proavus:<name>` (in Codex type `$`
+> and pick one). If the sandbox refuses `uv`, `git` or `gh`, ask the user to
+> allow that command; never skip a check because of it.
+
 Answer in the user's language. Saving goes straight to the main branch of the
 private family repository (pilot mode, Proavus ADR 0016) – the checks below
 are what protect the data.

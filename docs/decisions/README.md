@@ -74,5 +74,6 @@ Sloupec *Původně* odkazuje na číslování rozhodnutí v pracovním návrhu a
 | [0067](0067-leads-in-question.md) | Stopy: zápisy s nedoloženou vazbou na rodinu v otázce | přijato | — |
 | [0068](0068-book-parts-index-range-image-links.md) | Části knihy a skutečný rozsah rejstříku v coverage; odkazy na snímky Acta Publica | přijato | — |
 | [0069](0069-query-layer.md) | Dotazovací vrstva: jeden model, index jako mezipaměť, pojmenované dotazy | přijato | — |
+| [0070](0070-codex.md) | Codex: stejný plugin, skilly spouští jen uživatel, framework chrání sandbox | přijato | — |
 
 Nové záznamy: `NNNN-kratky-nazev.md`, další volné číslo, stejná struktura.

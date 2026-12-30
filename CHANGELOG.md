@@ -8,6 +8,17 @@ Every version has a git tag `vX.Y.Z` and a GitHub release, older ones
 added on 2026-10-21. `v0.1.0` and `v0.2.1` mark versions that were not
 released on `stable` (their changes are in 0.2.0 and 0.3.0).
 
+## Unreleased
+
+- Plugin: usable in OpenAI's Codex too (ADR 0070, experimental – no eval run
+  with it yet). `init`, `setup`, `start`, `end` and `upgrade` have
+  `agents/openai.yaml`, so Codex does not start them on its own; every skill
+  says what to put in for `CLAUDE_PLUGIN_ROOT` where the agent does not fill
+  it in. TECHNICAL.md: installation and sandbox settings; evals/README: the
+  command for Codex.
+- Family AGENTS.md block: when a sandbox refuses `uv` or `git`, the agent
+  asks the user – it never writes IDs by hand or leaves data unchecked.
+
 ## 0.9.0 – 2026-12-10
 
 The query layer (ADR 0069): agents ask named questions instead of reading

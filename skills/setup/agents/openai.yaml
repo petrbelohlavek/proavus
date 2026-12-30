@@ -1,0 +1,3 @@
+# Codex: only the user starts this skill (disable-model-invocation in SKILL.md is for Claude Code)
+policy:
+  allow_implicit_invocation: false

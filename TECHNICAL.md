@@ -74,6 +74,36 @@ developing Proavus).
    file-editing tools to touch the framework folder from the family
    repository (`.claude/settings.local.json` there).
 
+## With Codex instead of Claude Code (experimental)
+
+The same plugin installs in OpenAI's Codex (ADR 0070). Checked with
+`codex-cli 0.148.0-alpha.9` on macOS: installation, the list of skills, the
+tools in its sandbox. **Not checked yet:** whether a model in Codex follows the
+method – no eval has been run with it.
+
+```
+codex plugin marketplace add ~/Documents/Proavus/proavus
+codex plugin add proavus@proavus
+```
+
+- The commands are skills there: type `$` and pick `proavus:start` and so on.
+- The sandbox (`workspace-write`) lets Codex write only into the family folder
+  and temporary folders, so the framework is protected even from shell
+  commands – keep it outside both. `protect-plugin` has no effect in Codex.
+- The sandbox also stops `uv`, whose cache lies elsewhere. Either allow each
+  command when asked, or add the folder printed by `uv cache dir` to
+  `~/.codex/config.toml` (sandboxed commands can then change that cache):
+  ```
+  [sandbox_workspace_write]
+  writable_roots = ["/Users/<you>/.cache/uv"]
+  ```
+  Network is off in the sandbox, so run
+  `uv run .proavus/tools/validate.py .` and
+  `uv run .proavus/tools/query.py todo` once in your own terminal first –
+  this downloads the packages the tools need.
+- Saving (`git commit`, `git push`) and `gh` ask for your permission: `.git`
+  is read-only in the sandbox and GitHub needs the network.
+
 ## A family member joins (`/proavus:setup`)
 
 The maintainer invites the member to the private family repository (GitHub →

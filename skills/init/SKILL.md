@@ -7,6 +7,13 @@ disable-model-invocation: true
 
 # Create a private family repository
 
+> **Codex and other agents:** where a path below shows the variable
+> `CLAUDE_PLUGIN_ROOT` instead of a folder, put in the absolute path of the
+> Proavus folder – the one that contains `skills/` with this file. Commands
+> written `/proavus:<name>` are the skills `proavus:<name>` (in Codex type `$`
+> and pick one). If the sandbox refuses `uv`, `git` or `gh`, ask the user to
+> allow that command; never skip a check because of it.
+
 Goal: a new **private** repository `proavus-<family>` with the Proavus
 template and a pinned copy of the tools in `.proavus/`. Answer in the user's
 language; explain each step in one plain sentence and ask before every step

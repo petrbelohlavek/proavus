@@ -52,6 +52,13 @@ uv run tools/eval.py list
 uv run tools/eval.py run all --agent "claude -p --permission-mode acceptEdits" --times 5 --label claude-code --save
 ```
 
+With Codex (logged in; the workspace is not a git repository, `uv` needs its
+cache – run the family tools once outside the sandbox first, ADR 0070):
+
+```
+uv run tools/eval.py run all --agent "codex exec --skip-git-repo-check --ephemeral --ignore-user-config -s workspace-write -c 'sandbox_workspace_write.writable_roots=[\"$(uv cache dir)\"]'" --times 5 --label codex-<model> --save
+```
+
 `--agent` is any shell command; it runs in the workspace with the prompt on
 stdin. `--keep` keeps the workspaces for a look. If the agent itself
 fails (an exit code other than 0, a timeout), the end of its output is shown

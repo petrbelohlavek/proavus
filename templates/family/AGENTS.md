@@ -13,6 +13,8 @@ be a fork of `proavus`.
   The pre-commit hook (`.githooks/pre-commit`, switched on by
   `family_repo.py hooks`) validates every commit again and stops one with
   errors – fix the errors, never bypass it (`--no-verify`, `core.hooksPath`).
+- If a sandbox refuses `uv` or `git`, ask the user to allow the command.
+  Never write IDs by hand or leave data unchecked because of it.
 - Identity gate: only the researcher in the session confirms a decisive
   reading (`read-once` → `confirmed`) and changes to the tree (identity links,
   merges, new parents, "proved"). Never set `confirmed` without their explicit
@@ -50,7 +52,8 @@ be a fork of `proavus`.
 - Framework files – the `proavus:begin/end` blocks in `CLAUDE.md` and
   `AGENTS.md`, `.proavus/`, `.github/workflows/validate.yml`,
   `.githooks/` and
-  `schema_version` in `repo.yaml` – change only through `/proavus:upgrade`;
+  `schema_version` in `repo.yaml` – change only through `/proavus:upgrade`
+  (in Codex the skill `$proavus:upgrade`);
   offer it when `START-HERE.md` says the Proavus copy is older than the
   plugin. `.claude/` changes only with the user's explicit yes.
 - Answer in the user's language.

@@ -7,6 +7,13 @@ disable-model-invocation: true
 
 # Set up Proavus for a family member
 
+> **Codex and other agents:** where a path below shows the variable
+> `CLAUDE_PLUGIN_ROOT` instead of a folder, put in the absolute path of the
+> Proavus folder – the one that contains `skills/` with this file. Commands
+> written `/proavus:<name>` are the skills `proavus:<name>` (in Codex type `$`
+> and pick one). If the sandbox refuses `uv`, `git` or `gh`, ask the user to
+> allow that command; never skip a check because of it.
+
 The person in front of you has no technical knowledge. Answer in their
 language, one step at a time: say in one plain sentence what the step does
 and why, ask before every step that installs, logs in, downloads or saves
